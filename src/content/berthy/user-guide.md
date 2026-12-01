@@ -32,8 +32,8 @@ The files the guide uses are in [`examples/todo/`](../examples/todo/). They pass
 
 ## How to read the commands
 
-- `prod` is the environment in the story, of the project `todo`. The server is `10.0.0.5`, and its agent listens on `10.0.0.5:7710`.
-- Commands that talk to the agent need `-e prod`, which names the environment. Without `-e`, they read `BERTHY_ENV` from the shell (for example `export BERTHY_ENV=prod`). A given `-e` wins, including an empty one. `BERTHY_ENV` lives in the shell only; it is never written to the CLI configuration. `context add` and `context remove`, `agent token`, `state-restore` and `mcp` do not read it. The project comes from `--project`, else the `project` of `berthy.yml` in the directory you run from, else the only project that has that environment. They find the CLI configuration file on their own, from the first of these that is set:
+- `prod` is the environment in the story, of the project `todo`. The server is `192.168.50.5`, and its agent listens on `192.168.50.5:7710`.
+- Commands that target one environment need `-e prod`, which names the environment; `ui` can also choose a configured context at startup. Without `-e`, they read `BERTHY_ENV` from the shell (for example `export BERTHY_ENV=prod`). A given `-e` wins, including an empty one. `BERTHY_ENV` lives in the shell only; it is never written to the CLI configuration. `context current` also reads it to inspect the target offline. `context add`, `context list` and `context remove`, `agent token`, `state-restore` and `mcp` do not read it. The project comes from `--project`, else the `project` of `berthy.yml` in the directory you run from, else the only project that has that environment. They find the CLI configuration file on their own, from the first of these that is set:
 
   1. `--config <file>`
   2. the `BERTHY_CONFIG` environment variable
@@ -43,9 +43,10 @@ The files the guide uses are in [`examples/todo/`](../examples/todo/). They pass
 
 - `<token>`, `<password>` and similar in angle brackets are placeholders. The guide never prints a real token or secret. A secret is typed at a hidden prompt or piped in, so it never appears in a command line or in your shell history.
 - Flags can come in any order, before or after the app name. The one exception is `exec` and `run`: everything after `--` is the command to run.
-- The exit code matters. `0` means done. `1` means failed. `2` means you typed the command wrong. `3` means an AI agent's change is held for approval. Scripts and CI should check it.
-- On a terminal, a changing remote command or `setup` prints one line to stderr before it does anything, dry runs included: `berthy: todo/prod at http://10.0.0.5:7710` for a remote command, or `berthy: todo/prod on ops@10.0.0.5` (or `on this server` with `--local`) for `setup`. When `BERTHY_ENV` chose the environment, the line ends with ` (environment from BERTHY_ENV)`. With stderr redirected, or under `--json` on stdout, nothing is added.
-- Longer preflights, setup steps and pending operations show a delayed interactive spinner on the stream being animated. Short waits stay quiet. Interactive deploy and rollback followers also show real role rollout milestones. `NO_COLOR` turns colour off. Status words stay readable when the terminal is dumb or unsupported. A redirected stream keeps plain event text and never receives a progress frame. `--json` prints exactly one JSON object for that command shape. Ctrl+C stops following an already-admitted operation, prints its id with human-readable `diagnostics` and `cancel` scope for that environment, and the operation may continue on the agent.
+- The exit code matters. `0` means done. `1` means the command failed or the agent recorded an unsuccessful operation. `2` means invalid command-line usage. `3` means an AI agent's change is held for approval. `4` means the outcome of an admitted operation is unknown. `130` means you stopped the local command with Ctrl-C. Interactive `exec -i` and `run -i` forward the remote command's exit code.
+- On a terminal, a changing remote command or `setup` prints one line to stderr before it does anything, dry runs included: `berthy: todo/prod at http://192.168.50.5:7710` for a remote command, or `berthy: todo/prod on ops@192.168.50.5` (or `on this server` with `--local`) for `setup`. When `BERTHY_ENV` chose the environment, the line ends with ` (environment from BERTHY_ENV)`. With stderr redirected, or under `--json` on stdout, nothing is added.
+- If the agent cannot be reached, human mode prints the address and reason to stderr. With `--json`, a standalone command or a batch deploy preflight prints an object on stdout with code `agent_connection_failed` and the diagnostic in `reason`. For a failure while submitting an app in a batch deploy, the object is under that app’s `result`, for example `{"apps":[{"app":"api","exit":1,"result":{"code":"agent_connection_failed","reason":"agent connection failed at 192.168.50.5:7710: connection refused"}}]}`. Check `apps[i].result.code` for those failures. The command exits `1`. Ctrl-C during a read such as `ps` exits `130` without a connection-failure diagnostic.
+- In human-readable mode, longer waits show a delayed spinner on stderr. These include non-streaming reads, selected agent requests and preflights, setup steps, credential and secret operations, backups, job runs, cancellation, approvals and operation followers. Animation requires a supported terminal at least 30 columns wide. Short waits stay quiet. Results, steps, tables and records go to stdout, so `berthy deploy ... > result.txt` shows progress while the file receives plain text. The CLI decides colour independently for each stream. An eligible terminal can show colour at any width. `NO_COLOR` turns colour off while the spinner still animates. Status words remain readable on dumb or unsupported terminals. A redirected stream keeps plain event text and never receives a progress frame. Only deploy and rollback followers with terminal stderr may request role rollout milestones. `--json` prints exactly one JSON object for that command shape, without terminal controls. After an event stream drops, the CLI retries status transport failures for up to two minutes starting when the first status GET begins. The reads and the waits between them count toward this budget. If the operation is still running when the agent answers, the CLI resumes from the last complete event ID. An expired budget, a refused watch request, or an invalid status response leaves the outcome unknown and exits `4`. The CLI emits no operation record when the outcome is unknown. Ctrl-C stops the local follower and exits `130`. SIGTERM exits `143`, and SIGHUP on Unix exits `129`. The CLI prints the operation ID and scoped `diagnostics` and `cancel` commands when it loses or interrupts an active watch. The operation may continue on the agent.
 
 ---
 
@@ -156,7 +157,7 @@ You could put all three in one Compose file. Berthy keeps them apart on purpose:
 - **`stateful` is per app.** The database is protected from being recreated. The cache and the API are not.
 - **Each app has its own history and rollback.** A bad API deploy rolls back without touching the database.
 - **Backups and restarts are scoped.** You can restart `redis` without touching `postgres`.
-- **Image apps get zero-downtime rollouts.** Swarm starts the new API version first, checks its health, then stops the old one. A Compose app cannot do that.
+- **Image apps support start-first rollouts.** With a Docker health check, Swarm can verify the replacement before stopping the previous task. With uptime health, Swarm can stop the previous task as soon as its replacement starts, before the uptime threshold passes. A failed update can interrupt traffic until Berthy restores the previous release and verifies its workers.
 
 ### What each environment looks like
 
@@ -176,20 +177,20 @@ You could put all three in one Compose file. Berthy keeps them apart on purpose:
 You need:
 
 - A Linux server with **systemd**, on a supported CPU architecture (amd64 or arm64). Docker Engine 25 or newer is fine; if Docker is missing, setup installs it.
-- A **private address** on that server. This guide uses `10.0.0.5`. Setup does not create the server, its firewall or its VPN.
+- A **private address** on that server. This guide uses `192.168.50.5`. Setup does not create the server, its firewall or its VPN. If the host uses `10.0.0.0/8`, before setup initializes a new Swarm, run `docker swarm init --advertise-addr <private-ip> --listen-addr <private-ip>:2377 --default-addr-pool <CIDR>` on the server with a pool disjoint from its assigned networks; setup keeps an existing manager and does not change its pool.
 - An account that is `root` or can run `sudo` **without a password prompt**. Setup runs `sudo -n` and never asks for a password.
-- Over SSH, a working `ssh` on your laptop. Setup uses the `ssh` on your `PATH`, so your keys, SSH agent, jump hosts and host-key checks apply as usual. Setup never takes a password and never stores a key. If ssh refuses an unknown or changed host key, setup adds a hint to connect once with `ssh ops@10.0.0.5` to check and accept the key.
+- Over SSH, a working `ssh` on your laptop. Setup uses the `ssh` on your `PATH`, so your keys, SSH agent, jump hosts and host-key checks apply as usual. Setup gives SSH 30 seconds to connect and checks the connection every 15 seconds, allowing three missed replies. Setup never takes a password and never stores a key. If ssh refuses an unknown or changed host key, setup adds a hint to connect once with `ssh ops@192.168.50.5` to check and accept the key.
 - The repository checked out, so setup can read `network`, `protected` and the server's SSH destination (`servers`) from the manifest. Run it from the repository root.
 
 #### Look first with a dry run
 
 ```bash
-berthy setup -e prod --host ops@10.0.0.5 --listen 10.0.0.5:7710 --dry-run
+berthy setup -e prod --host ops@192.168.50.5 --listen 192.168.50.5:7710 --dry-run
 ```
 
-`--dry-run` connects and runs every check. It prints what would change and changes nothing on the server: no package, no service, no setting, no temporary file. A step that would change something reports `would_change`. The last line says how many steps would change.
+`--dry-run` connects and reports the planned changes. It changes nothing on the server: no package, no service, no setting, no temporary file. Live setup checks release availability when it needs a download and checks whether the listen address is occupied when it needs that address, both before provisioning. A step that would change something reports `would_change`. The last line says how many steps would change.
 
-To see the commands behind each step, add `--verbose`. Setup prints the commands it runs on standard error, each with its exit status, and in a dry run it also prints the commands a real run would send for each step that would change something, marked `not run: dry run`. The token and the encryption key never appear in that output.
+To see the commands behind each step, add `--verbose`. Setup prints the commands it runs on standard error, each with its exit status, and in a dry run it also prints the commands a real run would send for each step that would change something, marked `not run: dry run`. The preview also lists the applicable release availability and listen address probes with that marker. The token and the encryption key never appear in that output.
 
 #### Run it
 
@@ -197,14 +198,14 @@ Make the folder for the CLI configuration first, since setup writes the file int
 
 ```bash
 mkdir -p ~/.config/berthy
-berthy setup -e prod --host ops@10.0.0.5 --listen 10.0.0.5:7710 \
+berthy setup -e prod --host ops@192.168.50.5 --listen 192.168.50.5:7710 \
   --config ~/.config/berthy/config.json
 ```
 
 On the server itself (for provisioning tools and images that already carry the binary) use `--local` instead of `--host`:
 
 ```bash
-sudo berthy setup -e prod --local --listen 10.0.0.5:7710
+sudo berthy setup -e prod --local --listen 192.168.50.5:7710
 ```
 
 `--listen` is needed on the **first** run only. When setup picks the server from the manifest (no `--host`, no `--local`) and that entry has `address`, the agent listens on `<address>:7710` unless `--listen` says otherwise; `--host` and `--local` still need `--listen` on a first install. After that the server's own agent configuration has the address, and a run with a **different** `--listen` is refused (`the agent listens on …; setup does not move it`).
@@ -214,40 +215,48 @@ The steps run in this order. Each one checks first and only acts when something 
 | Step | What it does |
 | --- | --- |
 | `connect` | Connects over SSH, or locally, and finds out whether it is root or can `sudo`. |
-| `check` | Linux with systemd, a supported CPU, and `--listen` is an address assigned to this server. The desired configuration must not conflict with another hosted environment. |
+| `check` | Confirms Linux with systemd, a supported CPU and an assigned listen address, and checks the desired configuration for conflicts. Before provisioning, live setup also refuses an unusable binary source, an unavailable required release, an invalid supplied key or an occupied listen address. |
 | `docker` | Confirms Docker Engine is installed (version 25 or newer), enabled at boot and running. Installs it with Docker's official script when it is missing (unless `--no-install-docker`), and starts it when it is stopped. A Docker you did not install is never upgraded or reconfigured. |
 | `swarm` | Turns on Swarm with your private address as the advertise address, with the management port on that address only. A server that already is a manager keeps its Swarm. A worker in another Swarm stops the run. |
-| `network` | Creates the attachable overlay network for this hosted environment (`todo-prod` by default, or the name in the manifest), unless it exists. An existing network that is not an attachable overlay stops the run. |
+| `network` | Creates the attachable overlay network for this hosted environment (`todo-prod` by default, or the name in the manifest), unless it exists. An existing network that is not an attachable overlay stops the run. Setup also checks the ingress and shared overlay subnets against the host's assigned network prefixes. |
 | `user` | Creates the `berthy` system user and adds it to the `docker` group. |
 | `binary` | Installs the Berthy binary as `/usr/local/bin/berthy` (see "Where the binary comes from"). |
-| `key` | Prepares `/var/lib/berthy/environments/todo/prod/state` and makes the encryption key `/var/lib/berthy/environments/todo/prod/key`. It never replaces an existing key. |
+| `key` | Prepares `/var/lib/berthy/environments/todo/prod/state` and its encryption key at `/var/lib/berthy/environments/todo/prod/key`. It also prepares `/var/lib/berthy/cluster/state` and its independent key at `/var/lib/berthy/cluster/key`. Setup preserves existing keys. |
 | `token` | Creates the first `admin` token. The agent keeps only its digest. |
-| `config` | Writes `/etc/berthy/agent.json`. It sets the environment, the listen address, `docker_socket` (`/var/run/docker.sock`), the state directory and key file, `protected` and `network`, and the tokens. |
+| `config` | Writes `/etc/berthy/agent.json`. It sets the listen address, `docker_socket` (`/var/run/docker.sock`), the cluster paths, and the hosted environment's state directory, key file, `protected` setting, network and tokens. |
 | `service` | Installs, enables and starts `berthy.service`, and waits until the agent answers. |
 | `cli_config` | Adds the environment to the CLI configuration file: the one `--config` names, or else the one the CLI finds (see [How to read the commands](#how-to-read-the-commands)). Without any location it is skipped, with a hint of the entry to add yourself. |
 | `cli_token` | Saves the new admin token in this machine's credential store, or shows it when the save is unavailable or unconfirmed. |
 | `verify` | Runs `doctor` on the new agent (see below). |
 | `cli_key` | Saves a copy of the encryption key on this machine, in `~/.berthy/keys` (see [Save three things](#save-three-things)). With `--local` it is skipped. |
 
-Every step ends with one status, shown as a glyph: `✓` for `ok` (nothing to change) and `changed`, `·` for `would_change` (dry run), `–` for `skipped` and `✖` for `failed`. This is a real first run, on a test server with another environment name and address. The names are the guide's (`prod`, `ops@10.0.0.5`, `10.0.0.5:7710`, network `todo-prod`), and the details are what setup prints:
+If setup reports an overlap, the first CIDR in the detail belongs to the named Docker network and the second belongs to the host. Correct the conflicting network before rerunning setup. If setup cannot determine a network's subnet, run `docker network inspect NAME --format '{{json .IPAM.Config}}'` on the manager, replacing `NAME` with the network in the error. Retry once it reports a valid subnet disjoint from the host's networks. If the list stays empty or malformed, correct the named network's Docker IPAM configuration before retrying.
+
+Every step ends with one status, shown as a glyph: `✓` for `ok` (nothing to change) and `changed`, `·` for `would_change` (dry run), `–` for `skipped` and `✖` for `failed`. This example shows a first run for `todo/prod` on `ops@192.168.50.5` with the network `todo-prod`. The server lacks an update notifier, and its only warning is that no server alert channel is configured.
 
 ```text
-✓ connect     ops@10.0.0.5 (sudo)
-✓ check       linux amd64, systemd, 10.0.0.5 assigned
+✓ connect     ops@192.168.50.5 (sudo)
+✓ check       linux amd64, systemd, 192.168.50.5 assigned
 ✓ docker      installed 29.10.0 with the official script
-✓ swarm       turned on Swarm advertising 10.0.0.5
+✓ swarm       turned on Swarm advertising 192.168.50.5
 ✓ network     created network todo-prod
 ✓ user        created the berthy user, added it to the docker group
 ✓ binary      uploaded this CLI (v0.1.0-me), sha256 58eb0c5853b3
-✓ key         prepared /var/lib/berthy, prepared /var/lib/berthy/environments, prepared /var/lib/berthy/environments/todo, prepared /var/lib/berthy/environments/todo/prod, prepared /var/lib/berthy/environments/todo/prod/state, generated an encryption key on the server
+✓ key         prepared /var/lib/berthy, prepared /var/lib/berthy/environments, prepared /var/lib/berthy/environments/todo, prepared /var/lib/berthy/environments/todo/prod, prepared /var/lib/berthy/environments/todo/prod/state, generated an encryption key on the server, prepared the cluster state directory and key
 ✓ token       created an admin token named admin
-✓ config      created /etc/berthy/agent.json (listen 10.0.0.5:7710, 1 environment)
+✓ config      created /etc/berthy/agent.json (listen 192.168.50.5:7710, 1 environment)
 ✓ service     installed, enabled and started berthy.service
-✓ cli_config  wrote prod at http://10.0.0.5:7710 to config.json (token in $BERTHY_TODO_PROD_TOKEN)
+✓ cli_config  wrote prod at http://192.168.50.5:7710 to config.json (token in $BERTHY_TODO_PROD_TOKEN)
 – cli_token   no credential store on this machine: the token is shown below; set it in $BERTHY_TODO_PROD_TOKEN
-✓ verify      agent v0.1.0-me, 9 of 9 checks ok
+✓ verify      agent v0.1.0-me, 10 of 11 checks ok (not ok: cluster_alerts: no cluster alert channel: host problems alert nobody; run berthy setup --cluster-alerts FILE)
 ✓ cli_key     saved a copy of the encryption key in /home/me/.berthy/keys/berthy.todo.prod.91c0aa11bb22cc33.key
-setup of todo/prod on ops@10.0.0.5: done
+```
+
+The summary and next steps for this example are:
+
+<!-- berthy-output: setup-summary.golden -->
+```text
+setup of todo/prod on ops@192.168.50.5: done
 
 admin token for todo/prod (shown once, store it now): <token>
 
@@ -257,6 +266,7 @@ next steps:
   3. set the secrets the manifest names: berthy secret set NAME -e prod --config /home/me/.config/berthy/config.json
   4. apply the managed ingress: berthy ingress apply -e prod --config /home/me/.config/berthy/config.json
   5. deploy every app in depends_on order, with --version APP=REF for each image app: berthy deploy -e prod --config /home/me/.config/berthy/config.json --version APP=REF (or one app: berthy deploy APP -e prod --config /home/me/.config/berthy/config.json --version REF)
+  6. host problems alert nobody yet: run setup again with --cluster-alerts FILE
 ```
 
 This sample is a non-terminal run with no credential store, so the token comes **after** the step lines. When the store confirms the save, setup prints the token only if you pass `--show-token`. An unconfirmed save may still finish later, so setup shows the token to avoid losing it. Setup prints the next steps only after a successful run that is not a dry run. The ingress item appears only when the manifest declares managed ingress. The next steps name `--config` only when you gave it to setup. Without it, the commands find the CLI configuration on their own. The post-setup secret, ingress and deploy commands name `--project` only when setup ran without a manifest. With one, each of those commands reads the project from `berthy.yml` in the directory you run it from, or in `--manifest-dir`. A `--local` key-copy handoff still names `--project` even when a manifest supplied the project. Relative `--manifest-dir` and `--config` resolve from the directory where you ran setup, so return there before the other commands. When the key copy could not be saved, `cli_key` says `not saved` with the reason and the first next step says what to do instead. The exit code stays 0. (The sample above is from a run on a test server, shortened where its details differ.)
@@ -269,19 +279,19 @@ A **second run** keeps the existing token and shows no new token. With a stored 
 ✓ binary      this CLI (v0.1.0-me) is installed
 ✓ token       the tokens of /etc/berthy/agent.json are kept
 ✓ cli_token   the admin token is in the Secret Service
-✓ verify      agent v0.1.0-me, 9 of 9 checks ok
+✓ verify      agent v0.1.0-me, 10 of 11 checks ok (not ok: cluster_alerts: no cluster alert channel: host problems alert nobody; run berthy setup --cluster-alerts FILE)
 ✓ cli_key     the copy of the encryption key is in /home/me/.berthy/keys/berthy.todo.prod.91c0aa11bb22cc33.key
 ```
 
 If you want a machine-readable result, add `--json`. It prints one object and nothing else. An unstored token is in it as `"token"`, and the next steps as `"next_steps"`. A confirmed save adds `"token_stored": true` and omits `token` unless `--show-token` was given. `key_copy` is the path of the key copy on this machine. It is absent when none was saved:
 
 ```json
-{"project": "todo", "environment": "prod", "target": "ops@10.0.0.5", "dry_run": false, "ok": true,
+{"project": "todo", "environment": "prod", "target": "ops@192.168.50.5", "dry_run": false, "ok": true,
  "steps": [{"step": "docker", "status": "ok", "detail": "Docker 29.9.3, running, enabled"}],
  "token": "<token>", "key_copy": "/home/me/.berthy/keys/berthy.todo.prod.91c0aa11bb22cc33.key", "next_steps": ["..."]}
 ```
 
-Exit codes: `0` all steps fine, `1` a step failed (the output names it), `2` the command line is wrong. If a later step fails after the configuration holding the token went live, setup prints the token if the save was not confirmed or `--show-token` was given. If activation is interrupted while installing or rolling back the configuration and setup cannot tell which configuration remains, the failed run also shows the token in case the server kept it. The token is not saved or treated as live in that case. A key copy that could not be saved does not change the exit code.
+Exit codes: `0` all steps fine, `1` a step failed (the output names it) or the manifest could not be loaded (before setup starts), `2` the command line is wrong (usage is printed). If a later step fails after the configuration holding the token went live, setup prints the token if the save was not confirmed or `--show-token` was given. If activation is interrupted while installing or rolling back the configuration and setup cannot tell which configuration remains, the failed run also shows the token in case the server kept it. The token is not saved or treated as live in that case. A key copy that could not be saved does not change the exit code.
 
 #### Where the binary comes from
 
@@ -295,7 +305,7 @@ A development build on macOS or Windows has no release to download, so give it `
 
 #### The `verify` step
 
-`verify` asks the new agent for its `doctor`. It sends the request **from your machine**, with the token this run made, or else the token in the variable the CLI configuration names (`BERTHY_TODO_PROD_TOKEN`), or the token saved for that entry in the credential store. If your machine cannot reach the private address, setup says so and runs the same check **on the server**. With no token at all, it only checks that the agent answers on `/healthz`, and tells you to run `berthy doctor` yourself. Any critical check that fails fails the step.
+`verify` asks the new agent for its `doctor`. It sends the request **from your machine**, with the token this run made, or else the token in the variable the CLI configuration names (`BERTHY_TODO_PROD_TOKEN`), or the token saved for that entry in the credential store. If your machine cannot reach the private address, setup says so and runs a Berthy probe **on the server**, passing the token on standard input. With no token, it uses the same probe to wait up to five seconds for `/healthz` and tells you to run `berthy doctor` yourself. Both checks work without `curl` or `wget`. A critical check that fails also fails the step.
 
 #### Save three things
 
@@ -325,7 +335,7 @@ A development build on macOS or Windows has no release to download, so give it `
    {
      "projects": {
        "todo": { "environments": {
-         "prod": { "url": "http://10.0.0.5:7710", "token_env": "BERTHY_TODO_PROD_TOKEN" }
+         "prod": { "url": "http://192.168.50.5:7710", "token_env": "BERTHY_TODO_PROD_TOKEN" }
        } }
      }
    }
@@ -338,7 +348,7 @@ A development build on macOS or Windows has no release to download, so give it `
 Setup never prints a command that copies the key file. When you still need one (for example after `key rotate`, or when you prefer a second off-machine copy), use a POSIX shell. Two things first: `<key>.next` must not exist beside the key on the server, and a sudo that records command output will record the key.
 
 ```bash
-(umask 077; set -C; ssh 'ops@10.0.0.5' 'sudo cat /var/lib/berthy/environments/todo/prod/key' > ~/todo.prod.key.20261122T153012Z)
+(umask 077; set -C; ssh 'ops@192.168.50.5' 'sudo cat /var/lib/berthy/environments/todo/prod/key' > ~/todo.prod.key.20261122T153012Z)
 chmod 600 ~/todo.prod.key.20261122T153012Z
 ```
 
@@ -346,17 +356,19 @@ Keep the file in a password manager or your provisioning tool's vault as well.
 
 #### Setup is safe to run again
 
-A second run repairs what is missing and changes nothing else. It never replaces the encryption key, the tokens or the agent's state, it never replaces a key copy on your machine, and it never touches a running app. Run one `berthy setup` at a time against a server: two runs that add different environments can read the same `agent.json` and lose one entry. (A setup lock is planned: #53.)
+A second run against a working install repairs what is missing. It preserves the existing encryption key, tokens, and data. Any key copy on your machine stays in place, and apps keep running. Run one `berthy setup` at a time against a server: two runs that add different environments can read the same `agent.json` and lose one entry. (A setup lock is planned: #53.)
 
-Running it with a **newer CLI**, or with `--binary`, **upgrades the agent**. Only the agent restarts. Apps keep running. The previous binary and configuration are kept for one generation, and **if the new agent does not answer, setup puts the previous binary and configuration back** and restarts the old one, with the agent's last log lines in the error. On a first install there is nothing to put back, so setup stops the service and leaves it stopped.
+Running it with a **newer CLI**, or with `--binary`, **upgrades the agent**. An older release CLI refuses to replace a newer agent. Upgrade the CLI or pass `--binary` to install another build. Only the agent restarts. Apps keep running. Setup uses a retained Berthy probe on the server to wait for the agent to answer. It allows one minute per hosted environment in the new configuration, plus 30 seconds per start. An agent hosting one environment gets 90 seconds and an agent hosting two gets 150 seconds. A failed or inactive service ends the wait early.
+
+Before swapping the binary on an upgrade, setup stops the agent and saves its cluster and hosted databases, including their WAL files. Setup keeps one generation of the previous binary, configuration, and saved state. **If the new agent does not answer, setup restores the saved state and previous files** before restarting the previous agent. The error includes the agent's last log lines when available. If state restoration fails, the service stays stopped. On a first install setup stops the service and leaves it stopped. If the SSH connection is lost after the swap, setup reports the connection failure and leaves recovery to the server. A transient server-side timer checks the agent and performs the same recovery if it does not answer. Setup and the timer coordinate their recovery on the server, so setup can report the timer’s result if it finishes first. The timer does not survive a reboot.
 
 Put the server name, its SSH destination and its private address in the environment's overlay. `address` needs the release that ships it: set `min_version: 0.8.0` so an older CLI or agent is refused before the request. For example, in `berthy.prod.yml`:
 
 ```yaml
 servers:
   pg:
-    ssh: ops@10.0.0.5
-    address: 10.0.0.5
+    ssh: ops@192.168.50.5
+    address: 192.168.50.5
 ```
 
 From the project directory, with one server, run `berthy setup -e prod` to repair or upgrade the agent on it. On a first install the agent listens on `<address>:7710` unless `--listen` says otherwise. With several servers, `--server pg` picks one. `--host` still sets up any destination (and then needs `--listen` on a first install). The SSH destination can also be an alias from your SSH config. A later run refuses when the agent listens on another address than the manifest's.
@@ -367,17 +379,21 @@ The overlay merges `servers` by name. Define the entries in the overlay when eac
 
 | Option | Meaning |
 | --- | --- |
-| `-e <env>` | The environment to set up. |
+| `-e <env>` | The environment to set up or remove. |
 | `--host <user>@<server>` | Set up a remote server over SSH, at a destination the manifest does not need to name. |
 | `--server <name>` | Set up the server of that name from the manifest's `servers`. |
 | `--local` | Set up the server the command runs on. Use at most one of `--host`, `--server` and `--local`. |
 | `--listen <address>:<port>` | The private address the agent's API listens on. Required on the first run unless setup picks the server from the manifest and that entry has `address` (`--host` and `--local` still need it). A later run keeps the agent's own address, and a different one is refused. It must be one specific address of the server, not `0.0.0.0` or `::`. |
-| `--config <file>` | The CLI configuration file to add the environment to. Without it, `cli_config` uses `BERTHY_CONFIG`, or else the default file. |
-| `--manifest-dir <dir>` | Where to read the manifest from. Default: the current directory. |
+| `--config <file>` | The CLI configuration file to update. Without it, `cli_config` uses `BERTHY_CONFIG`, or else the default file. |
+| `--manifest-dir <dir>` | Read from this directory. By default, look for the base manifest in the current directory, then in its `.berthy` subdirectory. |
 | `--project <name>` | The project, required when the directory has no manifest. |
 | `--network <name>` | The shared network, when the directory has no manifest. |
 | `--protected` | Mark the environment as protected, when the directory has no manifest. |
 | `--no-install-docker` | Stop if Docker is missing instead of installing it. |
+| `--cluster-alerts FILE\|none` | Replace the server's alert destinations from YAML, or clear them with `none`. Omitting the flag keeps the saved settings. |
+| `--cluster-secret NAME` | Write one server alert credential on an installed agent. This maintenance command uses the setup host selector and briefly stops and starts `berthy.service`. |
+| `--remove` | Remove one hosted environment after destroying its applied apps. The server must still host another environment. |
+| `--purge` | Delete the removed environment's state instead of archiving it. Requires `--remove`. |
 | `--dry-run` | Check and report what would change, without changing anything. |
 | `--json` | Report as JSON. |
 | `--verbose` | Print each command setup sends, and its exit status, on standard error. With `--dry-run`, also the commands a real run would send. Standard output does not change. |
@@ -387,6 +403,25 @@ The overlay merges `servers` by name. Define the entries in the overlay when eac
 | `--show-token` | Print the newly created admin token as well as saving it. |
 
 If the directory has a manifest, setup reads the project, `network`, `protected` and the server's SSH destination (`servers`) from the merged manifest of the environment. A `--project` or `--network` flag that disagrees with the manifest is an error. With no `berthy.yml` and no `--project`, setup stops and asks for `--project NAME`. Without a manifest or `--network`, the network defaults to `<project>-<environment>`.
+
+Server alert destinations use a YAML file with the same reminder, Telegram and webhook fields as manifest alerts. The file holds secret names. Set each value separately through SSH or `--local` as an operator who can run setup with root privileges. An agent API token has no access to server alert credentials.
+
+```yaml
+reminder: 4h
+telegram:
+  bot_token_secret: SERVER_TELEGRAM_TOKEN
+  chat_id: "-12345678"
+webhook:
+  url_secret: SERVER_WEBHOOK_URL
+```
+
+```sh
+berthy setup -e prod --project todo --host ops@10.0.0.5 --cluster-secret SERVER_TELEGRAM_TOKEN
+berthy setup -e prod --project todo --host ops@10.0.0.5 --cluster-secret SERVER_WEBHOOK_URL
+berthy setup -e prod --project todo --host ops@10.0.0.5 --cluster-alerts server-alerts.yml
+```
+
+Each `--cluster-secret` command reads one hidden or piped value and can preload or replace a credential. It starts the agent again and verifies startup. Hosted workloads keep running during the service interruption. Add `--dry-run` to preview the operation without reading a value. `--cluster-alerts none` clears the destinations and keeps the cluster state and key.
 
 #### What setup leaves on the server
 
@@ -404,14 +439,14 @@ The agent's configuration is plain JSON. Its keys are listed in the [reference](
 
 #### More than one project or environment on a server
 
-`berthy setup` on a server that already runs an agent adds another hosted environment: its own state, key, admin token and network. Other hosted environments on the agent are unchanged. Setup rewrites `agent.json` and restarts the shared agent for everyone on the server. It saves the new admin token for the entry, or prints it if the save is unavailable or unconfirmed.
+`berthy setup` on a server that already runs an agent adds another hosted environment with its own state, key, admin token and network. Setup rewrites `agent.json` and restarts the shared agent. It confirms the addition only when the new systemd invocation answers `/healthz` and reports that the new environment started. If the new environment fails, setup reports the reason and restores the previous configuration. It saves the new admin token for a confirmed entry, or prints it if the save is unavailable or unconfirmed.
 
 ```bash
 # Another project on the same server (no berthy.yml in this directory):
-berthy setup -e prod --project shop --host ops@10.0.0.5
+berthy setup -e prod --project shop --host ops@192.168.50.5
 
 # Or, from that project's repository (reads project and network from the manifest):
-berthy setup -e prod --host ops@10.0.0.5
+berthy setup -e prod --host ops@192.168.50.5
 ```
 
 `--listen` is only needed on the first run for that server. When setup picks the server from the manifest and that entry has `address`, it defaults to `<address>:7710`; `--host` and `--local` still need `--listen`. Later runs keep the agent's address.
@@ -419,26 +454,46 @@ berthy setup -e prod --host ops@10.0.0.5
 **Network.** With a manifest, the network comes from it when set, otherwise from the environment's default `<project>-<environment>`. Without a manifest, `--network` is optional and defaults the same way. Two hosted environments cannot share one network name. The todo example leaves `network` unset, so `todo/dev` uses `todo-dev` and `todo/prod` uses `todo-prod`. A Compose app joins that network with `name: ${BERTHY_NETWORK}`; Berthy writes the value into the Compose project's `.env`. To add another environment such as `stage` on the same agent:
 
 ```bash
-berthy setup -e stage --host ops@10.0.0.5
+berthy setup -e stage --host ops@192.168.50.5
 ```
 
 Two projects with the same environment name are fine: `todo/prod` and `shop/prod` both work on one agent. So do two environments of one project, such as `todo/prod` and `todo/stage`, once each has its own network. Docker names carry both project and environment (`todo-prod-api-web`, `shop-prod-api-web`), so they do not collide. The CLI picks the project with `--project`, or from the manifest directory you run in.
 
-There is no command that removes a hosted environment from a server. After `destroy`, stop the agent, remove that entry from `agent.json` and its directory under `/var/lib/berthy/environments/`, then start the agent again only if at least one hosted environment remains. An `agent.json` with no environments is refused.
+When an existing environment cannot open its state or complete recovery, the other environments keep serving. A token the agent can still verify for the failed environment gets HTTP 503 with the reason. The setup admin token in `agent.json` still works. The agent can verify state-issued tokens only while it can read the token records. Unverifiable tokens get the same HTTP 401 response as an unknown environment. Run `berthy doctor` on a running environment to see the failed pair. After repairing the state or key, restart the agent to clear the finding. Operations that need ownership evidence from the unreadable state remain unavailable until it can be read.
+
+**Remove a hosted environment.** Destroy its applied apps first. Removal checks the agent's state, so an applied release still blocks removal if someone deleted its Docker workload by hand. A fresh environment needs no destroy, and release history can stay.
+
+```bash
+berthy destroy --project todo -e prod --confirm todo/prod --allow-recreate
+berthy setup --remove --project todo -e prod --host ops@192.168.50.5 --dry-run
+berthy setup --remove --project todo -e prod --host ops@192.168.50.5
+```
+
+Use `--config` consistently if you keep your CLI configuration in a separate file. The usual manifest and destination options also work with removal. The server's `agent.json` supplies the actual state path, key path and network. Setup refuses removal of the last hosted environment.
+
+Setup removes the selected entry from `agent.json` and briefly restarts the shared agent. If the restart fails, setup invokes the activation guard to restore the previous configuration and stops before cleanup. After confirmation, setup archives the state to `<state_dir>.removed-<UTC timestamp>` and prints the exact path. It removes the server key and its rotation files. Keep the matching saved key if you may need to recover encrypted values from the archive. Use `--purge` to delete this removal's state. Previous archives and saved key copies on your machine survive either choice.
+
+An unused environment network is removed. A network still used by a container or service is reported as kept. If setup cannot establish that Docker is already running, it stops instead of opening the Docker socket. After server cleanup, setup removes a local context it can verify belongs to the selected server. If the address is ambiguous, such as a loopback URL through an SSH tunnel, setup keeps the entry and prints the explicit context removal command. If the local write fails, retry the same removal to finish the update.
+
+If the live configuration changes before removal was activated and the pair is still hosted, setup checks the recorded resource identities before refreshing the removal record. If a resource was replaced, setup stops and names the record. On the server, verify the pair is still hosted and identify its files and network. If you intend to remove the current resources, move the record to a secure backup before retrying.
+
+If the configuration changes after activation, setup names the pending record under `/etc/berthy` and stops. Keep that record. Retry with the verified post-removal configuration if it is safe to restore, or use the recorded identities to finish cleanup manually before deleting the record.
+
+To delete an OS-stored token too, run `berthy context remove --project todo -e prod --delete-token` **after destroy and before setup removal**, while the context still identifies the stored credential. Include the same `--config` flag if you used one. Setup removal can finish when the local entry is already gone.
 
 #### Alerts about the server
 
-Host checks (disk, memory, Docker, public ports, reboot) still run inside every hosted environment's monitor. Each environment evaluates them independently and sends any resulting alerts to all of its configured channels (Telegram, webhook, or both). An environment with no channel configured sends none. Alerts, deploy reports, the webhook body and telemetry name the environment only, not the project. Server-level alert channels, and naming the project in those messages, are planned: #55, #56.
+One monitor per agent checks the server's disk, memory, Docker storage, public ports and reboot status. Configure the server's channels using [setup](#the-other-setup-options). Read its stored host checks with `berthy checks --cluster -e prod` from any environment on the server. Each running environment still sends its own critical `hosted:<project>/<environment>` alert for an environment that failed to start, and a recovery after repair and restart.
 
 #### Another laptop
 
 `berthy setup` writes the CLI configuration on the machine that runs it. On a second laptop, add the same hosted environment without SSH:
 
 ```bash
-berthy context add --project todo -e prod --url "http://10.0.0.5:7710" --token-env BERTHY_TODO_PROD_TOKEN --save-token
+berthy context add --project todo -e prod --url "http://192.168.50.5:7710" --token-env BERTHY_TODO_PROD_TOKEN --save-token
 ```
 
-That prints `added todo/prod at http://10.0.0.5:7710 to … (token in $BERTHY_TODO_PROD_TOKEN)`. With `--save-token`, it reads the token (hidden at a terminal, or from a pipe) and, when the save succeeds, prints `saved the token of todo/prod in the …`. An unavailable or unconfirmed save keeps the entry, so you can set `$BERTHY_TODO_PROD_TOKEN` without adding it again. Without `--save-token`, set the variable to a token you saved privately. The first machine's credential store is local to it; use `--show-token` when making a new token if you also need a copy. `berthy context list` shows each context, whether its variable is set (`yes` or `no`), and whether a token is `stored`, `not stored`, or `unknown` if the store is unavailable. It never shows the token. `berthy context remove --project todo -e prod` removes the entry and keeps any stored token. Add `--delete-token` to delete the stored token first. `berthy agent token --project todo -e prod --config /etc/berthy/agent.json` prints a `context add` line for another machine; without `--config` the URL is `http://ADDRESS:PORT` for you to fill in.
+That prints `added todo/prod at http://192.168.50.5:7710 to … (token in $BERTHY_TODO_PROD_TOKEN)`. With `--save-token`, it reads the token (hidden at a terminal, or from a pipe) and, when the save succeeds, prints `saved the token of todo/prod in the …`. An unavailable or unconfirmed save keeps the entry, so you can set `$BERTHY_TODO_PROD_TOKEN` without adding it again. Without `--save-token`, set the variable to a token you saved privately. The first machine's credential store is local to it; use `--show-token` when making a new token if you also need a copy. `berthy context list` shows each context, whether its variable is set (`yes` or `no`), and whether a token is `stored`, `not stored`, or `unknown` if the store is unavailable. Add `--check` to ask each configured agent whether it answers for that project and environment. It prints every row and exits 1 if any check fails. It never shows the token. `berthy context remove --project todo -e prod` removes the entry and keeps any stored token. Add `--delete-token` to delete the stored token first. `berthy agent token --project todo -e prod --config /etc/berthy/agent.json` prints a `context add` line for another machine; without `--config` the URL is `http://ADDRESS:PORT` for you to fill in.
 
 #### A server set up before projects
 
@@ -467,7 +522,18 @@ berthy agent-info -e prod
 
 `berthy version` needs no agent. It prints the CLI's version and platform (`berthy dev linux/amd64` for a development build). `--json` prints an object with `version`, `release`, `os` and `arch`.
 
-`berthy doctor` asks the agent to check itself, and prints the CLI's and the agent's versions first. If they differ, it adds a note that `berthy setup` upgrades the agent. It exits `1` when a critical check fails. The checks are:
+`berthy doctor` asks the agent to check itself, and prints the CLI's and the agent's versions first. If the agent is an older release, it adds a note that `berthy setup` upgrades the agent; if the agent is newer, it says to upgrade this CLI. It exits `1` when a critical check fails.
+
+When this machine has no regular file at the current state key's expected setup filename under `~/.berthy/keys`, doctor also prints, for example:
+
+<!-- berthy-output: doctor.golden lines=15-15 -->
+```text
+warning: this machine has no saved copy of the current state key 3f2a9c01e4b7d210. Run remote berthy setup for todo/prod from this machine without --key-file to save a copy.
+```
+
+The warning does not change the exit code. With `--json`, the report goes to stdout and the warning to stderr. An older agent may omit the key ID, so the CLI cannot check for a local copy.
+
+The agent's checks are:
 
 | Check | What it looks at |
 | --- | --- |
@@ -492,13 +558,15 @@ berthy agent-info -e prod
 
 A backup, a credential, an alert or a host warning in trouble does not make `doctor` exit non-zero: that is an alert, not a fault of the agent. The two host checks change nothing on the server. The firewall and the packages stay with your provisioning.
 
+`doctor` evaluates public ports and reboot status live. It also checks whether the server's configured alert credentials are usable, or tells you to run `berthy setup --cluster-alerts FILE` if the server has no destinations. `checks --cluster` shows the last stored results of the monitor.
+
 `berthy agent-info` prints the environment, the host name, whether the agent is protected, and its version. A capable agent also reports `effective_protected` (configured or sticky protection). A legacy agent omits that field.
 
 ---
 
 ### Step 2. Write the manifest
 
-The manifest is the YAML in your repository that says what you want. There is a base file and one overlay per environment.
+The manifest is the YAML in your repository that says what you want. Berthy looks for `./berthy.yml` first, then `./.berthy/berthy.yml`. The selected base file determines the directory for its environment overlay and Compose files. Pass `--manifest-dir DIR` to select an exact directory. The search stays within the working directory and its `.berthy` subdirectory.
 
 - `berthy.yml` holds what every environment shares.
 - `berthy.<environment>.yml` changes it for one environment. It is optional.
@@ -632,18 +700,16 @@ Berthy names the Swarm service `<project>-<environment>-<app>-<role>`. The API's
 
 Quote the number in `max-file`, as the example does. A role with `logging` gets exactly those options, and no default is added to them. Any other driver, such as `journald`, gets nothing from Berthy unless the role sets `logging`. Compose apps keep their own logging settings: set `logging` in the Compose file. Berthy does not rewrite that file, so `doctor` warns (`compose_log_limit`) about each service of a deployed Compose app that logs as json-file with no `max-size`. When the service's driver is the server's default driver, the server's `log-opts` `max-size` counts too, even if the service sets other options.
 
-**The health check** is a command that runs *inside* the container, with the same fields Docker uses:
+**The health check** for a Swarm image role takes one of `test` and `uptime`. Omit `health` to inherit the image's check.
 
-| Field | Meaning | Default |
-| --- | --- | --- |
-| `test` | The command. It starts with `CMD` or `CMD-SHELL`. Exit code 0 means healthy. | required |
-| `interval` | Time between checks. | `30s` |
-| `timeout` | Longest one check may take. | `30s` |
-| `start_period` | Grace time after start. Failures in it do not count. | `0s` |
-| `start_interval` | Check more often during the start period. Check that your Docker version supports it for Swarm services. | Docker's |
-| `retries` | Failures in a row before the container is unhealthy. | `3` |
+- Use `test` for a command that runs inside the container and returns exit 0 when healthy. Start the list with `CMD` or `CMD-SHELL`. The image must contain the command (`curl` here).
+- Use `health: {uptime: 20s}` to require each worker's Swarm task to stay running for at least 20 seconds. Berthy reads task state from outside the container and disables Docker's check for that role, including any check in the image. Set `uptime` alone to a positive duration shorter than `deploy.deploy_timeout` (120 seconds by default).
 
-The image must contain the command (`curl` here). A new version is first noticed healthy about one `interval` after it starts, so every deploy takes at least that long.
+When switching from a command check in an overlay, set `test: null` and clear any inherited `interval`, `timeout`, `start_period`, `start_interval`, and `retries` with `null`. Run `berthy docs roles` for the available fields and defaults.
+
+Use a command check when you need evidence that the worker is making progress. A candidate that exits early spends a `deploy.start_attempts` attempt even when it exits with code 0. If the attempts run out during an update, Berthy restores the previous release and verifies its workers.
+
+A v0.8.0 agent refuses any database schema above 19, including databases upgraded to schema 21 or later. The database upgrade is independent of the role's health check.
 
 **Environment.** `env.plain` values live in the manifest and are reviewed like code. `env.secret` lists secrets, and the values live in the agent. Each entry is either a secret's name, which is also the variable the container gets, or a one-key map from the variable to the secret's name:
 
@@ -702,13 +768,17 @@ services:
 
 | Key | Meaning | Default |
 | --- | --- | --- |
-| `deploy_timeout` | The longest the new version may take to become healthy. | `120s` |
-| `drain_timeout` | How long the old version has to finish requests in flight. It is also the Swarm stop grace period. | `30s` |
+| `deploy_timeout` | How long an image rollout waits for the next gain in healthy replicas. A new high count and moving to the next role after verification each start a fresh window. | `120s` |
+| `drain_timeout` | Swarm's stop grace period for requests in flight. After Berthy confirms candidate health, it allows this duration plus 15 seconds for Swarm to complete the update and the old tasks to drain. | `30s` |
 | `start_attempts` | How many failed task starts a rollout tolerates before it gives up (1 to 10). | `3` |
-| `retain` | How many deploys' images are kept, so a rollback needs no pull. At least 1. | `5` |
+| `retain` | How many recent releases and, separately, terminal operation journals to keep for the app. At least 1. The applied release is kept as well. | `5` |
 | `verify` | Whether the deploy checks, at its end, that each role's port and hostnames answer. A failed check warns and never fails the deploy. | `true` |
 
-With the example values, a container that never becomes healthy is marked unhealthy after about 75 to 90 seconds, inside the 120-second `deploy_timeout`.
+With the example values, Docker marks a container that never becomes healthy as unhealthy after about 75 to 90 seconds, within one 120-second progress window.
+
+Each role gets a full `deploy_timeout` when it starts, including the time to record and apply the service change and inspect the result. Only a new high count of distinct healthy replica slots of the new version renews that window. Once all replicas are healthy, they must stay healthy at each observation for five seconds. The confirmation poll must begin at or after the end of the hold and finish by the last startup cutoff plus five seconds and 15 seconds of grace. If the hold resets, the role has until the last startup cutoff to regain coverage.
+
+For an update, confirmation starts a separate `drain_timeout` plus 15 seconds for Swarm to finish the update, old tasks to drain, and Berthy to record the role as verified. Berthy records a newly created role as verified by its confirmation deadline. After verification, the next role starts with a full window. After the last role, the final service, health, and drain checks and the record of the switch share a fresh `deploy_timeout` plus 15 seconds.
 
 #### Hooks and migrations
 
@@ -878,7 +948,7 @@ berthy config show -e prod
 berthy config show -e prod --json
 ```
 
-Defaults are filled in, so the output shows `deploy_timeout: 120s`, `retain: 5` and so on.
+Defaults are filled in, so the output shows `deploy_timeout: 120s` for the image rollout progress window, `retain: 5` and so on.
 
 To see where each value comes from, add `--origin`. It prints one line per value, with the file and line that set it, or `default` for a value that no file sets:
 
@@ -929,7 +999,7 @@ Secrets belong to one environment. `secret` commands need an `admin` token.
 
 Setup runs this guide at a terminal when it has an admin token. Run `berthy secret set -e prod` at a terminal to generate the declared secrets and enter each remaining value in turn. Enter skips a value; the command exits 1 while anything remains unmet. Add `--manifest-dir DIR` to choose the manifest.
 
-`berthy secret set` takes the value in one of two ways. Typed at a terminal, Berthy asks for the value without showing it, and for some secrets checks it first. Piped, the value is read from standard input, with one trailing newline stripped, and nothing else happens. Type the value yourself; pipe it in CI and scripts. [What Berthy does at a terminal](#what-berthy-does-at-a-terminal) lists each step.
+`berthy secret set` takes the value in one of two ways. Typed at a terminal, Berthy asks for the value without showing it, and for some secrets checks it first. Piped, the value is read from standard input: one trailing LF or CRLF is stripped, any other line break is refused, an empty value is refused with `no value entered`, and nothing else happens. Type the value yourself; pipe it in CI and scripts. [What Berthy does at a terminal](#what-berthy-does-at-a-terminal) lists each step.
 
 ```bash
 # The registry token: a GitHub token that can read packages. Note --registry.
@@ -1008,7 +1078,7 @@ Remove one with `berthy secret rm <NAME> -e prod` (`delete` also works). Add `--
 
 Each line is `NAME=value`. The value is everything after the first `=`, so a value may contain `=`. A blank line, and a line that starts with `#`, is skipped.
 
-The import is **all or nothing**. A line without `=`, a name that is not a secret name, a value over 64 KiB, a name that appears twice, or a name the manifest cannot have (`TUNNEL_TOKEN`) stops the whole import before anything is stored. The error names the line, or the secret, and never its value.
+The import is **all or nothing**. A line without `=`, a name that is not a secret name, an empty value, a value over 64 KiB, a name that appears twice, or a name the manifest cannot have (`TUNNEL_TOKEN`) stops the whole import before anything is stored. The error names the line, or the secret, and never its value.
 
 Check an import with `--dry-run` first. It prints the names the import would create and the names it would replace, and it never prints a value:
 
@@ -1018,6 +1088,7 @@ Check an import with `--dry-run` first. It prints the names the import would cre
 # would replace: REDIS_PASSWORD
 ```
 
+- An empty value is refused (`line N: NAME has no value`).
 - A registry password is not imported. A name that is stored as a registry password is refused, so set that one with `berthy secret set NAME --registry HOST`.
 - One import is one request of at most 1 MiB. A bigger file is refused before anything is sent: split it into two imports.
 - On a protected environment an AI agent's import is held for approval, as a `secret set` is. The plan lists the names and no value.
@@ -1037,11 +1108,11 @@ With no name, `berthy secret set -e prod` first generates declared secrets, then
 
 When given a name and standard input is a terminal, `berthy secret set` does the steps below in this order. A piped value skips all of them: it makes one request, with no guide, no prompt and no check, and the agent keeps the stored registry.
 
-- **Agent.** First, Berthy asks the agent which secrets it holds. If the agent cannot be reached (`agent connection failed`) or refuses the agent token (for example `agent returned HTTP 401: unauthorized`), the command stops with exit code `1` before the prompt, so you never type a value for nothing.
+- **Agent.** First, Berthy asks the agent which secrets it holds. If the agent cannot be reached (`agent connection failed at 192.168.50.5:7710: connection refused`) or refuses the agent token (for example `agent returned HTTP 401: unauthorized`), the command stops with exit code `1` before the prompt, so you never type a value for nothing.
 - **Replaces.** If NAME is already stored, Berthy says so before the guide. For a registry password it prints `NAME is stored as the password for ghcr.io. The new value replaces it.` For any other secret it prints `NAME is already stored. The new value replaces it.` When `--registry` is omitted, Berthy uses the stored registry for the guide and the check.
-- **Manifest.** Berthy reads the manifest in the current directory to recognise the secret. `--manifest-dir DIR` reads another directory instead. With no manifest there, it still asks for the value. If `berthy.yml` is there but does not load, Berthy prints `manifest not loaded: <reason>`, still asks for the value, and skips the check, which needs the manifest.
+- **Manifest.** Berthy reads the selected manifest to recognise the secret. `--manifest-dir DIR` reads another directory instead. With no manifest there, it still asks for the value. If `berthy.yml` is there but does not load, Berthy prints `manifest not loaded: <reason>`, still asks for the value, and skips the check, which needs the manifest.
 - **Guide.** For `--registry ghcr.io`, Berthy says the secret is the password it uses to pull images from ghcr.io, and prints a link to GitHub's form for a classic token with only `read:packages` selected and the note `berthy-<project>-<env>`. GitHub's container registry accepts only classic tokens, not fine-grained ones. For any other `--registry HOST` it prints one line saying what the secret is, with no link. For the secret that `ingress.cloudflare.api_token_secret` names, it prints a link to Cloudflare's token form with the permissions filled in ([step 7](#step-7-put-it-on-the-internet)).
-- **Hidden prompt.** It prints `Value of NAME (hidden):` and reads the value without showing it. Ctrl-C at the prompt cancels the command with exit code `130` and stores nothing. An empty value is refused with `no value entered`.
+- **Hidden prompt.** It prints `Value of NAME (hidden):` and reads the value without showing it. The CLI restores the terminal before exiting on Ctrl-C, SIGTERM, or Unix SIGHUP. The exit codes are `130` for Ctrl-C, `143` for SIGTERM, and `129` for SIGHUP. The interrupted prompt stores nothing. An empty value is refused with `no value entered`.
 - **Check.** Before it stores the value, Berthy tries the value against the service, from your machine:
   - A registry password, for a registry the manifest lists under `registries`: for each image app that pulls from that host, Berthy asks the registry whether the credential can read that app's repository. A line such as `checked: ghcr.io lets this credential pull acme/todo-api` says what it found.
   - The Cloudflare token: Berthy checks that Cloudflare accepts it, that it can read tunnels in the account and, when DNS is on, that it sees the zone of each hostname in the manifest. The lines look like `checked: Cloudflare accepts the token, and it can read tunnels in account …` and `checked: the token sees the zone of todo.example.com`. The check only reads, so it cannot prove the edit rights. `ingress apply --dry-run` is still the next test.
@@ -1164,9 +1235,14 @@ berthy deploy redis    -e prod
 berthy deploy postgres -e prod
 ```
 
-A Compose app takes **no** `--version`: the version is whatever its Compose file says. (`berthy deploy redis --version 7` is refused with `--version does not apply to a compose app`.)
+A Compose app takes **no** `--version`: the version is whatever its Compose file says. For example, `berthy deploy redis --version 7` is refused with:
 
-The CLI reads the Compose file from `--manifest-dir` (default: the current directory), sends it with the deploy, and follows the operation until it ends. On an interactive terminal a delayed spinner covers the wait. Redirected output keeps the plain event names, then the operation's record:
+<!-- berthy-output: compose-version.golden -->
+```text
+--version does not apply to a compose app
+```
+
+The CLI reads the Compose file from the selected manifest directory, sends it with the deploy, and follows the operation until it ends. When stderr is a supported terminal at least 30 columns wide, a delayed spinner covers the wait. Results and steps go to stdout. On redirected stdout, the plain event names precede the operation record shown below.
 
 ```text
 app: redis
@@ -1177,7 +1253,7 @@ started: 2026-11-16T10:21:07Z
 state: succeeded
 ```
 
-`--json` prints that record as one object. Exit code `0` means `succeeded`. Anything else (`failed`, `rolled_back`, `recovery_required`, `interrupted`) exits `1`. Ctrl+C stops only the local follower. The admitted operation may continue. The CLI prints the operation id with human-readable `diagnostics` and `cancel` scope for that environment.
+`--json` prints the recorded result as one object. Exit `0` means `succeeded`. A recorded `failed`, `rolled_back`, `recovery_required`, or `interrupted` state exits `1`. If the CLI loses the watch before it learns the result, it exits `4`. A local Ctrl-C exits `130`. For exit `4` or an interrupted watch, the CLI gives the operation ID and scoped `diagnostics` and `cancel` commands because the deploy may continue. A rollback script must check the exit code explicitly and confirm the recorded result before rolling back. Shell `||` runs for every nonzero exit, including `4` and `130`.
 
 #### What a Compose deploy does
 
@@ -1185,9 +1261,13 @@ state: succeeded
 2. Works out which services would be recreated and which volumes created, and prints that plan.
 3. **Stops if a `stateful` service would be recreated**, unless the command carries `--allow-recreate` (and an `admin` token). A first deploy creates things, so it needs neither.
 4. Writes the Compose file and the `.env` file, then runs `docker compose up -d --remove-orphans`.
-5. Waits until every container runs (and is healthy when it has a health check) or has exited with code 0, which is a finished one-shot, then records the release and releases the lock.
+5. Waits for five seconds of ready observations, then confirms readiness with a fresh poll before recording the release and releasing the lock.
 
-A container that exits with any other code, or turns unhealthy, fails the deploy at once and the message names the service, for example `service job exited with code 3` or `service web is unhealthy`. `deploy_timeout` bounds the wait: a service that is not ready by then fails the deploy with `service web not ready after 120s`. So a Compose file can have a one-shot service, such as a migration or a seed, that runs and exits. Berthy reads the containers twice, half a second apart, before it calls the project ready, so a one-shot that fails a moment after it starts is caught. A standalone one-shot that is still running when everything else is ready does not hold the deploy. To make the deploy wait for it to finish, make a service depend on it with `condition: service_completed_successfully`, which Compose waits for during `up`.
+A container is ready when it runs and is healthy if it has a health check, or when Berthy observes it exit with code 0. The five-second hold and confirmation must fit within `deploy_timeout`, which starts before `up`. A service still waiting when the budget expires fails the deploy with `service web not ready after 120s`. If the project reads ready but the hold cannot finish within the budget, Berthy reports `Compose project did not stay ready long enough`.
+
+The deploy fails as soon as Berthy observes a container exit with a nonzero code, turn unhealthy, or restart during this deploy. The message names the service, for example `service worker exited with code 3` or `service web is unhealthy`. A confirmed restart fails even when its last exit code was 0. If Berthy cannot recover that code from Docker, it reports `service worker restarted (last exit code unavailable)`.
+
+A Compose file can have a one-shot service, such as a migration or a seed, that runs and exits. A standalone one-shot can still be running when the project passes the hold. To make the deploy wait for it to finish, make a service depend on it with `condition: service_completed_successfully`, which Compose waits for during `up`.
 
 A failed `up` is reported. There is no automatic rollback for Compose apps: the next deploy brings the project to its file again.
 
@@ -1223,7 +1303,12 @@ protected environment requires a digest
 
 An **agent token** on a protected environment still submits a digest. A held request keeps that digest for approval. Tools and the raw deploy API take the same shape.
 
-In **dev**, which is not protected, `--version 1.4.2` (a tag) works without confirmation or a new lookup when the capable agent reports the environment unprotected. A new CLI can still deploy an ordinary tag to a working v0.5.0 agent that way. A protected old agent stops before mutation and points at an upgrade or an explicit digest. An old CLI can still send a digest or a dev tag to a new agent. `--version` also accepts a full reference such as `ghcr.io/acme/todo-api:1.4.2` as long as the repository matches the app's `image`. An image app without `--version` is refused with `deploy requires --version`.
+In **dev**, which is not protected, `--version 1.4.2` (a tag) works without confirmation or a new lookup when the capable agent reports the environment unprotected. A new CLI can still deploy an ordinary tag to a working v0.5.0 agent that way. A protected old agent stops before mutation and points at an upgrade or an explicit digest. An old CLI can still send a digest or a dev tag to a new agent. `--version` also accepts a full reference such as `ghcr.io/acme/todo-api:1.4.2` as long as the repository matches the app's `image`. An image app without `--version` is refused with:
+
+<!-- berthy-output: image-version-required.golden -->
+```text
+deploy requires --version
+```
 
 The same digest with a different label can change `BERTHY_VERSION` in the task spec. The image and `BERTHY_IMAGE_DIGEST` stay the digest. The plan shows that difference.
 
@@ -1244,6 +1329,36 @@ api
 Each line is one difference. What is compared is the image (digest and tag), each role's settings, the names of the variables and where each value comes from, the hooks, the migrations, the hostnames, and the app's jobs, backups and service probes. A first deploy says `new app`. A deploy that changes nothing says `no changes: the same release would be recorded`. A Compose app also lists the services the deploy would `create`, `recreate` or `remove`.
 
 **A secret value is never in it.** A plain variable shows by name, and its value only when it changes. A variable from a secret shows by its name and the name of its secret. A template variable shows by name and its template text, which holds secret names and no value. A change of the value stored under a secret name is not a difference of the manifest, so the diff does not show it.
+
+Add `--diff` to see the old and new field values under their app, role, and setting. A removed value starts with `-` and an added value starts with `+`. A replacement shows the old line directly above the new line. Terminals that support color use red and green. Redirected output and `NO_COLOR=1` keep the signs in plain text. Compose plans also show service actions and any blockers, with the planner's instructions for resolving them.
+
+```sh
+berthy deploy api -e dev --version 1.4.2 --dry-run --diff
+berthy deploy api -e dev --version 1.4.2 --diff
+berthy deploy -e dev --version api=1.4.2 --diff
+```
+
+The first command previews a single app. The second prints the field comparison before rollout and then reports the deploy outcome. An unchanged comparison still deploys and records a release. The third deploys the project in dependency order and shows each app's field comparison when it reaches that app. Add `--dry-run` to preview every app. If execution fails or is held for approval, Berthy stops and names the remaining apps.
+
+For CI, add `--detailed-exitcode` to `--dry-run`. It requests the field comparison and exits `0` when every selected app has an applied release with no field changes, `5` when all comparisons succeed and at least one app is new or changed, and `1` when a comparison fails, is unavailable or invalid, or has blockers. A failure takes precedence over changes in another app. It cannot be used with `--adopt`. Ordinary previews keep their existing exit status. With `--json`, the preview keeps its existing plan shape; each successfully planned app in a project has `exit: 0`, even when the process exits `5`.
+
+For example, with `IMAGE_DIGEST` set to the pipeline's image digest:
+
+```sh
+status=0
+berthy deploy api -e prod --version "$IMAGE_DIGEST" \
+  --dry-run --detailed-exitcode || status=$?
+
+case "$status" in
+  0) echo "Already up to date" ;;
+  5) berthy deploy api -e prod --version "$IMAGE_DIGEST" ;;
+  *) echo "Deploy comparison failed (exit $status)" >&2; exit "$status" ;;
+esac
+```
+
+A protected project deploy using tags checks every app before asking for one confirmation. The confirmation shows the first app's field diff and a compact plan for the later apps, with their pinned digests or Compose service actions. If you accept, each later app gets its field diff when rollout reaches it. Execution uses the release and image checked in the preview. If the applied release changes before admission, the deploy stops with a conflict.
+
+When an older agent returns only the compact plan, an ordinary `--diff` dry run shows that plan and says field detail is unavailable. A detailed preview fails because it cannot establish the comparison. To deploy with the field diff, upgrade the agent. You can also run the deploy without `--diff`. With `--json`, adding `--diff` preserves the existing JSON output. `--diff` cannot be combined with `--adopt`.
 
 `berthy rollback <app> --dry-run` shows the same lines for the release that runs now and the one it returns to. An `--adopt` dry run keeps its own list of differences.
 
@@ -1321,20 +1436,20 @@ api  succeeded
 
 #### What an image deploy does
 
-A deploy either finishes healthy or leaves the previous version running. It never leaves an app half-updated.
+A deploy verifies the new version before recording the switch. If a rollout fails before that point, the agent attempts to restore the previous version. If it cannot confirm the cleanup, the operation needs recovery and keeps the lock.
 
 1. **Lock.** Takes the deploy lock. If someone holds it, the deploy stops and says who and why.
 2. **Check.** Validates the manifest. Confirms every secret has a value. Pulls the image by digest. On a protected path the request already carries a digest. On an unprotected path the agent may still resolve a tag here.
 3. **Pre-deploy hooks.** Runs them in order. A failure stops the deploy with nothing changed.
 4. **Migrations.** Runs `version`, then `apply`, then `version` again (see step 6).
-5. **Start new.** Starts the new version *beside* the old one, or after the old one has stopped for a role that mounts a read-write volume, so two versions never write the volume at once. It must pass its health check within `deploy_timeout`. Failures during the check's `start_period` do not count. If the new version's tasks fail to start `start_attempts` times (3 by default), Berthy gives up at once instead of waiting out the timeout.
-6. **Switch and drain.** Sends traffic to the new version. The old one gets a stop signal and `drain_timeout` to finish requests in flight.
+5. **Start new.** Starts the new version *beside* the old one, or after the old one has stopped for a role that mounts a read-write volume, so two versions never write the volume at once. Each role starts with its own `deploy_timeout`. A new high count of healthy candidate replica slots renews the window. Full coverage starts the five-second hold. Lost coverage, an unreadable observation that prevents confirming coverage, or a newly observed failed start resets the hold. Docker's health-check `start_period` controls when failed probes count toward the container's unhealthy status. Berthy counts failed starts during the hold too, and gives up as soon as they reach `start_attempts` (3 by default).
+6. **Switch and drain.** Swarm switches traffic and gives the old version a stop signal and `drain_timeout` to finish requests in flight. Once Berthy confirms candidate health after the hold, it allows a separate `drain_timeout` plus 15 seconds for Swarm to complete the update, old tasks to drain, and the role to be recorded as verified. After the last role is verified, Berthy checks the live services, health and drain again and records the switch within a fresh `deploy_timeout` plus 15 seconds.
 7. **Publish.** With managed ingress, updates the app's routes and DNS records. A failure here is reported and the command exits non-zero, but the new version stays running.
 8. **Post-deploy hooks.** Runs them in order. A failure is reported, but does not undo the deploy.
 9. **Reachability.** For each role with a `port`, checks that the port answers on the shared network, and for each of its `hostnames` that the hostname answers from outside. A check that fails only warns. See "Reachability checks" below.
-10. **Record and tidy.** Writes the release, removes old images beyond `retain`, releases the lock.
+10. **Record and tidy.** Writes the release, trims the app's release and operation history to `retain`, and releases the lock. Use `prune` to remove eligible images and stopped hooks.
 
-If step 5 fails, the agent **rolls back to the previous digest**, records the deploy as failed, and sends an alert. A failed *first* deploy has nothing to roll back to, so the service it created is removed.
+If the rollout or its final inspection, health or drain check fails before the switch is recorded, the agent attempts to **roll back to the previous digest**. A failed *first* deploy has nothing to roll back to, so the agent removes the service it created. If the agent cannot confirm ownership or cleanup, it records `recovery_required` and keeps the lock for inspection. Alerts follow the `alerts.deploys` setting.
 
 Swarm's service defaults for an image app:
 
@@ -1365,7 +1480,7 @@ To turn both checks off for an app, set `deploy.verify: false`.
 | --- | --- |
 | `--version <ref>` | Image apps only. A tag, a digest (`sha256:...`) or a full reference. Required for image apps, refused for Compose apps. On a protected environment a human admin may give a tag. After checkout is frozen the CLI resolves that protected mutable tag before admission. Without an app, `--version <app>=<ref>` for each image app (repeatable), or a plain `<ref>` when the manifest has one image app. |
 | `--commit <sha>` | The commit the manifest and the image come from. Recorded with the release. Default: `HEAD` of the manifest directory's git checkout, when there is one. |
-| `--manifest-dir <dir>` | Where `berthy.yml`, the overlay and the Compose files are. Default `.`. |
+| `--manifest-dir <dir>` | Where `berthy.yml`, the overlay and the Compose files are. Defaults to manifest discovery. |
 | `--dry-run` | Print the plan. Change nothing. |
 | `--allow-recreate` | Allow a `stateful` Compose app's services to be recreated. Needs an `admin` token. |
 | `--adopt` | Take over a service or Compose project that already runs, instead of creating one. Needs an `admin` token. |
@@ -1406,9 +1521,17 @@ berthy ps       -e prod
 berthy describe api -e prod
 ```
 
-`ps` lists every app: its kind, roles, desired and running replicas, health and the running image, plus how old each backup is. `describe <app>` shows one app in full: roles, tasks, the last deploys, the last job results, and what differs from the applied release, as the `drift` and `scaled` lines (see **Drift** in step 8). When a name is ambiguous (a Swarm service and a Compose project with the same name), write `image:api`, `swarm:api` or `compose:api`.
+`ps` lists the selected environment’s managed apps, including the ingress connector. `ps --all` includes other visible workloads. The App column shows the Berthy app key for managed apps and the Docker name for unmanaged workloads. Docker name shows the service or Compose project; an image with multiple roles shows a service count, with each name in `describe`. The table also shows roles, running and desired replicas, health, running images and backup ages. Older agents without ownership metadata show the full inventory. `describe <app>` shows one app in full: roles, tasks, the last deploys, the last job results, and what differs from the applied release, as the `drift` and `scaled` lines (see **Drift** in step 8). When a name is ambiguous (a Swarm service and a Compose project with the same name), write `image:api`, `swarm:api` or `compose:api`.
 
-The text output is `key: value` lines. Add `--json` for JSON that scripts and AI agents can parse. It is the same for every command.
+For example, this table shows an image app named `web` scaled to zero:
+
+<!-- berthy-output: ps.golden -->
+```text
+App  Kind   Roles  Docker name        Replicas  Health  Running image  Backup age
+web  image  main   demo-dev-web-main  0/0       -       -              -
+```
+
+Scripts that parsed the former `ps` key-value output can use `ps --json` for managed apps or `ps --all --json` for the former full scope. Other commands also accept `--json` for machine-readable output.
 
 #### Logs
 
@@ -1424,7 +1547,7 @@ Each line is the time in UTC, the source and the message. The source is the role
 2026-11-17T02:07:51Z web.f77449eeec32 [stderr] panic: something
 ```
 
-`--json` prints the records as JSON instead.
+`--json` prints the records as JSON instead. A line longer than 256 KiB is cut and ends with ` …[truncated]`; later lines still appear. The limit includes Docker's timestamp and its separating space. A Docker daemon error appears as a stderr record for its source; logs from other sources continue.
 
 | Flag | Meaning |
 | --- | --- |
@@ -1433,7 +1556,7 @@ Each line is the time in UTC, the source and the message. The source is the role
 | `--since <when>` | A duration (`10m`, `2h`) or an RFC 3339 time. |
 | `--grep <regex>` | Only lines that match this regular expression. |
 | `--role <name>` | Only one role of an image app. |
-| `--replica <id>` | Only one replica. Use the task id or the container id that `ps` or `describe` shows, or a prefix of at least 6 characters of either, such as the 12 characters a log line shows. A prefix that matches more than one replica is refused: give more characters. |
+| `--replica <id>` | Only one replica. Use the task id or the container id that `describe` shows, or a prefix of at least 6 characters of either, such as the 12 characters a log line shows. A prefix that matches more than one replica is refused: give more characters. |
 
 Berthy reads logs straight from Docker and stores none. Anything that looks like a managed secret value is shown as `[redacted]`. For history and search, send logs to a log backend from your apps.
 
@@ -1446,7 +1569,7 @@ berthy stats -e prod --since 5m # the last 5 minutes (at most 1h)
 berthy df    -e prod
 ```
 
-`stats` shows CPU, memory, swap, load, network and disk I/O for the server, and CPU, memory against limit, block and network I/O and restarts for each container. The agent samples every 10 seconds and keeps the last hour in memory. `df` shows disk space per mount and what Docker's images, containers, volumes and build cache use.
+`stats` shows CPU, memory, swap, load, network and disk I/O for the server, and CPU, memory against limit, block and network I/O and restarts for each container. The agent samples every 10 seconds and keeps the last hour in memory. `df` shows disk space per mount and what Docker's images, containers, volumes and build cache use. Both commands include each mount's total and free inode counts as `inodes_total` and `inodes_free`, including zero values.
 
 #### History
 
@@ -1456,6 +1579,8 @@ berthy history api -e prod
 
 `history` lists the app's releases newest first. Each row has an `id` (the release id you can roll back to), the digest, the commit and the time. A release deployed with `--version v1.0.2` also shows its `tag` (`tag: v1.0.2`), so you can tell which version it is without matching digests. A deploy by digest has no `tag` line, and a rollback shows the tag of the release it returns to. **Failed** deploys appear too, with their `operation_id`, `state` and a one-line `reason` such as `role web: container never became healthy (last check: exit 1)`. A release or a failed deploy from a checkout with local changes shows `(modified)` after its commit.
 
+Each app keeps its newest `deploy.retain` release IDs (default 5) and its applied release if it falls outside that window. Deploys of the same digest count separately. Terminal operation journals have their own window of the same size. Only failures in that window appear in `history`. Operations without an app have an environment-wide window of 5. On an upgraded agent, a new operation completing for an app applies the limit to that app's existing history.
+
 To see what a release changed, compare it with another:
 
 ```bash
@@ -1463,7 +1588,7 @@ berthy history api -e prod --diff <release id>
 berthy history api -e prod --diff <release id> <other release id>
 ```
 
-The first form compares the release with the one before it, and the first release of an app is `new app`. The second compares it with the other one, whichever is older. The answer is the same lines a dry run prints: what the first release changes compared with the second. Both ids must be releases of the app, from the `id` column of `history`. A secret value is never in it. `--json` prints `{"changes": [{"area", "change"}]}`.
+The first form compares the release with the one before it. The app's first-ever release shows `new app`. The second form compares the two releases you choose, whichever is older. If either comparison needs an expired release, it reports `rollback release is outside retained history; choose a release from berthy history`. The output uses the same lines as a dry run and shows no secret values. `--json` prints `{"changes": [{"area", "change"}]}`.
 
 #### Wait for health
 
@@ -1485,14 +1610,15 @@ berthy audit -e prod
 
 | Command | Shows |
 | --- | --- |
-| `berthy checks` | The stored state of every probe and built-in condition, and since when. |
+| `berthy checks` | The stored state of the selected environment's probes and conditions, and since when. |
 | `berthy jobs` | Every scheduled or on-demand job and its last run. |
 | `berthy lock status` | Whether the deploy lock is held, by whom and why. |
 | `berthy backup list` | The backups in object storage. |
 | `berthy ingress status` | The tunnel, its connectors, hostnames and DNS records. |
 | `berthy approvals` | Changes waiting for a person. |
 | `berthy agent-info` | Environment, host, protected flag and version. |
-| `berthy doctor` | The agent's own health checks. |
+| `berthy checks --cluster` | Stored host checks for the server that hosts the selected environment. |
+| `berthy doctor` | Live diagnosis of the agent, server and selected environment. |
 
 ---
 
@@ -1567,7 +1693,7 @@ A clean CI checkout needs no `--commit`: without one, the deploy records `HEAD` 
 Its inputs are environment variables: `BERTHY_ENV` (`prod`), `BERTHY_CONFIG` (a CLI configuration file), `IMAGE_DIGEST`, `BERTHY_TOKEN`, and optionally `APP` (default `api`) and `BERTHY_BIN`. The script still passes `-e "$BERTHY_ENV"`; the CLI now reads the same variable when `-e` is omitted, so a shell that exports `BERTHY_ENV` can drop the flag. The CLI configuration in CI names the variable that holds the token:
 
 ```json
-{ "projects": { "todo": { "environments": { "prod": { "url": "http://10.0.0.5:7710", "token_env": "BERTHY_TOKEN" } } } } }
+{ "projects": { "todo": { "environments": { "prod": { "url": "http://192.168.50.5:7710", "token_env": "BERTHY_TOKEN" } } } } }
 ```
 
 The command waits for the result and exits non-zero if the deploy fails or rolls back. Steps after it, such as tagging a release, run only after a deploy that succeeded.
@@ -1679,7 +1805,7 @@ A run of a job is not an operation, and a job has one run at a time, so `berthy 
 
 #### When a deploy fails
 
-A new version can fail for reasons only its own output explains: a missing setting, a migration that did not apply, a health check that never passed. The old version keeps serving. The evidence is kept before anything is cleaned up.
+A new version can fail for reasons only its own output explains: a missing setting, a migration that did not apply, a health check that never passed. With uptime health, Swarm can stop the previous task when the replacement starts, before the uptime threshold passes. When an update fails and Berthy reports `rolled_back`, it has restored the previous release and verified its workers. Berthy keeps the evidence before cleaning up.
 
 1. The deploy command prints a one-line reason and where to look:
 
@@ -1701,7 +1827,11 @@ A new version can fail for reasons only its own output explains: a missing setti
    berthy diagnostics <operation id> -e prod --json
    ```
 
-   For each role of the new version it shows the newest tasks (at most 5 per role): Swarm state and error, exit code, whether the container was killed for lack of memory, the health state and the last five health-check results, and the last 200 lines of its output. A failed hook or migration leaves the same for its container. Secret values are replaced by `[redacted]`. The evidence of the newest 50 operations is kept, at most 1 MiB each. It needs a `deploy` token, not `read`, because application output can hold personal data.
+   For a failed `docker compose up`, look for `compose up` in the diagnostics to see the last lines of stderr with secrets redacted.
+
+   Berthy skips tasks that are ready when it captures diagnostics and keeps evidence of exited tasks. For each role of the new version, diagnostics show the newest tasks with evidence (at most 5 per role), including Swarm state and error, exit code, whether the container was killed for lack of memory, the health state and the last five health-check results, and the last 200 lines of its output. A failed hook or migration leaves the same for its container. Secret values are replaced by `[redacted]`. The evidence of the newest 50 operations is kept, at most 1 MiB each. It needs a `deploy` token, not `read`, because application output can hold personal data.
+
+   After an operation journal expires, its ID still answers status with a compact terminal record. Audit entries and request replay protection survive. Detailed steps and command output can expire with the journal. Diagnostics have their own limit, and an approved `exec` or `run` keeps its output while the approval result is available.
 
 #### Roll back
 
@@ -1711,7 +1841,7 @@ berthy rollback api -e prod
 berthy rollback api -e prod --to <release id>
 ```
 
-`rollback` redeploys the **previous** recorded digest with the manifest saved at that deploy. `--to` picks an older release: use the `id` column of `history`. **Secrets stay at their current values.** The images of the last `retain` deploys are kept on the server, so a rollback needs no pull.
+`rollback` redeploys the previous digest with its saved manifest. Use a release ID from `history` with `--to`. With `retain: 1`, there is no previous release for an ordinary rollback. If the requested or previous release has expired, the command exits unsuccessfully with `rollback release is outside retained history; choose a release from berthy history` and leaves the app running its current release. **Secrets stay at their current values.** Prune keeps the images of retained releases for apps that are still applied.
 
 A rollback takes back the app, with its jobs, its backups and its service probes, and nothing else. The environment's settings (the alerts, the peers, the other probes, the destinations, telemetry and the rest, see [Apply environment settings](#apply-environment-settings)) stay as the last deploy or `apply` left them, and so does every other app.
 
@@ -1734,7 +1864,7 @@ changed the environment settings:
   alerts: changed
 ```
 
-`apply` reads the manifest in `--manifest-dir` (the current directory by default) and stores its environment settings. It deploys nothing and records no release, and the agent starts using the new settings within a minute. The dry run prints what would change in the same lines, and `no changes` when the settings are already what the manifest says. A secret shows by name, never by value. `--json` prints `{"changes": [...]}`.
+`apply` reads the manifest in the selected directory and stores its environment settings. It deploys nothing and records no release, and the agent starts using the new settings within a minute. The dry run prints what would change in the same lines, and `no changes` when the settings are already what the manifest says. A secret shows by name, never by value. `--json` prints `{"changes": [...]}`.
 
 What an app owns is not applied: its own `apps` entry, the `jobs` and `backups` that name it, and the probes whose `service` is that app change with its next deploy. A rollback of an app does not change the environment's settings, and it takes back only that app's own part.
 
@@ -1922,7 +2052,7 @@ Berthy checks three kinds of things.
 | **Probe** | An HTTP, TCP or service check the agent runs on a schedule. | Alert. |
 | **Built-in condition** | Disk space, Docker disk, memory, restart loops, apps that are down, overdue backups, silent peers, an unhealthy tunnel, a credential that is refused or about to expire. | Alert. |
 
-A check changes state after it fails the configured number of times in a row. One success recovers it at once. Unknown results never alert.
+A check changes state after it fails the configured number of times in a row. Disk, Docker disk, and memory checks recover after ten consecutive passing checks, normally about five minutes. One success recovers other checks at once. Unknown results never alert.
 
 #### Probes
 
@@ -1991,9 +2121,9 @@ berthy secret set ALERT_WEBHOOK_URL -e prod
 berthy alerts test -e prod
 ```
 
-`alerts test` sends a test message to every configured channel and prints one line for each, `telegram: ok` or `webhook: failed: webhook returned HTTP 502`. It exits 1 when any channel failed. It needs a `deploy` token and has no dry run: it refuses `--dry-run`. An alert goes out when a check **changes state**. Its first symbol says which way: a red circle for critical, an orange one for warning, a green check for recovered, and a repeat arrow for a reminder ("still failing").
+`alerts test` sends a test message to each of the selected environment's configured channels and prints one line for each, `telegram: ok` or `webhook: failed: webhook returned HTTP 502`. It exits 1 when any channel failed. It needs a `deploy` token and has no dry run: it refuses `--dry-run`. An alert goes out when a check **changes state**. Its first symbol says which way: a red circle for critical, an orange one for warning, a green check for recovered, and a repeat arrow for a reminder. Hosted alerts name the project and environment immediately after the symbol. For example, a reminder reads `🔁 todo/prod still failing: probe:site: HTTP 503`, and a test reads `🧪 todo/prod test alert from berthy`.
 
-Host checks (disk, memory, Docker, public ports, reboot) are evaluated by this environment's monitor like every other check. Any resulting alerts go to all of this environment's configured channels; with none configured, nothing is sent. Alerts, deploy reports, the webhook body and telemetry name the environment only, not the project. Server-level alert channels, and naming the project, are planned: #55, #56.
+Manifest alerts cover this environment's probes, apps and other environment checks. The agent evaluates host checks once and delivers host warnings and recoveries through the server-level destinations set by setup. Host alert text starts with the severity symbol and `server HOSTNAME`; a reminder starts `🔁 still failing: server HOSTNAME`. Without a server destination, the agent still records host checks and `doctor` reports that host problems alert nobody.
 
 ##### The webhook
 
@@ -2001,19 +2131,22 @@ The webhook gets one `POST` of a small JSON document for each alert, with `Conte
 
 ```json
 {
+  "project": "todo",
   "environment": "prod",
   "kind": "check",
   "name": "probe:site",
   "state": "critical",
   "detail": "HTTP 503",
   "since": "2026-11-19T10:00:00Z",
-  "text": "🔴 prod probe:site: HTTP 503"
+  "text": "🔴 todo/prod probe:site: HTTP 503"
 }
 ```
 
 | Field | Meaning |
 | --- | --- |
-| `environment` | The environment that sent the alert. |
+| `project` | The project of a hosted alert, deploy report or test alert. Omitted for a server alert. |
+| `environment` | The selected environment for an environment alert, deploy report or test alert. Empty for a server alert. |
+| `server` | The agent's hostname for a server alert. Omitted for environment alerts. |
 | `kind` | `check` for a check, `deploy` for a deploy or rollback. A test alert says `test`. |
 | `name` | The check, such as `probe:site`, or the app of a deploy. |
 | `state` | The state of the check (`critical`, `warning`, `ok`), or how the deploy ended (`failed`, `rolled_back`, `interrupted`, `recovery_required`, `succeeded`). |
@@ -2054,25 +2187,25 @@ A check is not the only thing that sends a message. Nobody hears about a deploy 
 | `all` | the same, and `succeeded` |
 | `none` | never |
 
-A message names the environment, the app, the tag (or the short digest), who asked (the name of the token) and how long it took. A failure also gives the reason Berthy recorded, the same line `berthy history` shows, and the command to run next. It never holds output of your application. A message goes out in the background, so a channel that is down never delays a deploy.
+A message names the project and environment, the app, the tag (or the short digest), who asked (the name of the token) and how long it took. A failure also gives the reason Berthy recorded, the same line `berthy history` shows, and the command to run next. It never holds output of your application. A message goes out in the background, so a channel that is down never delays a deploy.
 
 ```
-✅ prod: api v1.4.2 deployed by ci in 48s
+✅ todo/prod: api v1.4.2 deployed by ci in 48s
 
-🔴 prod: api v1.4.3 rolled back: role web: container never became healthy (last check: exit 1)
+🔴 todo/prod: api v1.4.3 rolled back: role web: container never became healthy (last check: exit 1)
 by ci in 48s
-berthy diagnostics 4f2c0a8e19b64d37a1c5e90b7d3f6a21 -e prod
+berthy diagnostics 4f2c0a8e19b64d37a1c5e90b7d3f6a21 -e prod --project todo
 ```
 
-`rolled back` here means the new version failed and the previous one runs again. A rollback you ask for reads `✅ prod: api rolled back to v1.0.1 by ci in 12s`. Which manifest decides: for a deploy, the one you just sent, so the first deploy of an app can alert too; for a rollback and after an agent restart, the alert settings the environment stores, which a rollback never changes. Only deploys and rollbacks send these messages, once each. An operation that stopped as `recovery_required` and is closed later with `recovery resolve` is not sent again. If a channel cannot be reached, the agent logs it and the deploy is not affected.
+`rolled back` here means the new version failed and the previous one runs again. A rollback you ask for reads `✅ todo/prod: api rolled back to v1.0.1 by ci in 12s`. Which manifest decides: for a deploy, the one you just sent, so the first deploy of an app can alert too; for a rollback and after an agent restart, the alert settings the environment stores, which a rollback never changes. Only deploys and rollbacks send these messages, once each. An operation that stopped as `recovery_required` and is closed later with `recovery resolve` is not sent again. If a channel cannot be reached, the agent logs it and the deploy is not affected.
 
 #### Built-in conditions
 
 They always run:
 
-- **Disk** and **Docker disk**: warning from 80 percent used, critical from 90 percent. They cover `/`, the mount that holds Docker's data, and every mount of at least 1 GiB.
+- **Disk** and **Docker disk**: bytes warn from 80 percent used and become critical from 90 percent; inodes warn from 95 percent used and become critical when none remain free. The check reports the more severe result, using bytes when both have the same severity. A mount reporting zero total inodes is judged by bytes alone. They cover `/`, the mount that holds Docker's data, and every mount of at least 1 GiB. View these server checks with `berthy checks --cluster -e prod`; their alerts go to the server channels configured by `berthy setup --cluster-alerts`, not the environment channels.
 - **Memory**: warning below 10 percent available, critical below 5 percent.
-- **Restart loops** of the apps Berthy manages: three restarts of one replica, or three failed or rejected Swarm tasks, within 10 minutes, or an out-of-memory kill.
+- **Restart loops** of the apps Berthy manages: three restarts of one replica, or three failed or rejected Swarm tasks, within 10 minutes, or an out-of-memory kill. For ten minutes after the agent first reads the Docker inventory, a role with no issue found is unknown (`watching restarts since agent start`), so an agent restart cannot send a false recovery for a service that is still looping. A role that already shows a loop, task failures or an out-of-memory kill warns at once.
 - **Down**: each role of an image app and each service of a Compose app, named `down:<app>/<role or service>`. It is critical when fewer replicas run and are healthy than the app should run, for two minutes. An image role should run the replicas its service is set to, so a scale to 0 is fine. A Compose service should run the containers it has, so a container that is stopped by hand is down, and so is a service whose containers are gone. A container that runs and is unhealthy is not healthy. The app is named as its restart checks name it: a Compose app by its Compose project. Nothing is judged while a deploy, rollback, restart, scale, remove or ingress change of that app runs, or for two minutes after it ends. The detail says what was seen, for example `0 of 2 replicas running for 2m`, `1 of 2 replicas healthy (1 unhealthy) for 2m` or `exited with code 137 for 2m`. The exit code is read from the status of an exited Compose container; when the status gives none, the detail says `container exited`. A Compose container that exited with code 0 is a finished job, the same notion a Compose deploy accepts a one-shot by: the service does not want it running, so it is neither wanted nor down. For the first two minutes of a shortfall the check is unknown, with `not yet confirmed` in its detail, so an alert is never undone by a short gap.
 - **Backups**: failed, overdue or suspiciously small (step 10), and jobs that fail (step 9).
 - **The tunnel**, when managed ingress is set up.
@@ -2097,9 +2230,9 @@ checks:
 Telegram sends these alerts for them, and a recovery alert once the registry password is replaced:
 
 ```text
-🔴 prod registry:ghcr.io: refused: ghcr.io does not let it pull acme/todo-api: run berthy secret set GHCR_TOKEN --registry ghcr.io -e prod
-🟠 prod cloudflare_token: expires in 5d (2026-11-23): replace it with berthy secret set CLOUDFLARE_API_TOKEN -e prod
-✅ prod registry:ghcr.io recovered
+🔴 todo/prod registry:ghcr.io: refused: ghcr.io does not let it pull acme/todo-api: run berthy secret set GHCR_TOKEN --registry ghcr.io -e prod
+🟠 todo/prod cloudflare_token: expires in 5d (2026-11-23): replace it with berthy secret set CLOUDFLARE_API_TOKEN -e prod
+✅ todo/prod registry:ghcr.io recovered
 ```
 
 `ingress_tunnel` in `doctor` says `unavailable`, and `ingress status` shows Cloudflare as `unavailable`, both when Cloudflare refuses the token and when Cloudflare cannot be reached. `cloudflare_token` tells the two apart: `refused: ...` means replace the token, and `could not be asked: ...` means Cloudflare could not be reached.
@@ -2107,7 +2240,7 @@ Telegram sends these alerts for them, and a recovery alert once the registry pas
 A token with an expiry has a check too, named `token:<name>` (`berthy checks` lists it). It warns 14 days before the token expires, and keeps warning after it has expired, until you revoke it:
 
 ```text
-🟠 prod token:ci: token ci expires in 13d (2027-02-16): create a new one with berthy token create
+🟠 todo/prod token:ci: token ci expires in 13d (2027-02-16): create a new one with berthy token create
 ```
 
 Make the new token, give it to CI, then `berthy token revoke` the old one.
@@ -2169,9 +2302,13 @@ telemetry:
   headers_secret: OTLP_HEADERS
 ```
 
+Per mount, `berthy.filesystem.inodes.total` and `berthy.filesystem.inodes.free` report inode counts with unit `{inode}` and the `system.filesystem.mountpoint` attribute. Mounts reporting zero total inodes have no inode measurements; a counted mount with no free inodes reports zero free.
+
 `headers_secret` names a secret that holds request headers in the standard `OTEL_EXPORTER_OTLP_HEADERS` form (`name=value,name=value`), for backends that need authorization. The agent runs on the host, so the endpoint must be an address the host can reach, such as a port published on a private address. A Docker service name does not resolve there. `doctor` shows a `telemetry` check.
 
-With an endpoint, the agent also sends two log records for every operation, of every kind: one when it starts and one when it ends. They go to `<otlp_endpoint>/v1/logs` with the same headers. A record has the body `deploy started` or `deploy succeeded` (`<kind> <state>`), and the attributes `berthy.environment`, `berthy.app`, `berthy.operation.id`, `berthy.operation.kind`, `berthy.version`, `berthy.image.digest`, `berthy.operation.state` and `berthy.actor`; the end record adds `berthy.operation.duration_ms`. An end that is not a success has the severity WARN. A value that is not known, such as the version of a restart, is left out. Records never wait for the backend: they are queued, and dropped, with a line in the agent's log, when the backend does not answer. The endpoint is read from the environment's settings, so the deploy that first turns telemetry on sends its end record only.
+Metrics and logs both carry the resource attributes `service.name=berthy-agent`, `berthy.project`, `deployment.environment.name` (the bare environment name), and `host.name`.
+
+With an endpoint, the agent also sends two log records for every operation, of every kind: one when it starts and one when it ends. They go to `<otlp_endpoint>/v1/logs` with the same headers. A record has the body `deploy started` or `deploy succeeded` (`<kind> <state>`), and the attributes `berthy.project`, `berthy.environment`, `berthy.app`, `berthy.operation.id`, `berthy.operation.kind`, `berthy.version`, `berthy.image.digest`, `berthy.operation.state` and `berthy.actor`; the end record adds `berthy.operation.duration_ms`. An end that is not a success has the severity WARN. A value that is not known, such as the version of a restart, is left out. Records never wait for the backend: they are queued, and dropped, with a line in the agent's log, when the backend does not answer. The endpoint is read from the environment's settings, so the deploy that first turns telemetry on sends its end record only.
 
 ---
 
@@ -2237,7 +2374,8 @@ How a job runs:
 - An image app's job needs no running replica, so it runs while the role is scaled to 0 or restarting. A deploy of the app does not touch it: the job finishes on the release it started with. A job that writes a volume that the role's replica writes shares it with the replica while it runs.
 - The agent re-reads the manifest every minute, so a changed schedule takes effect within a minute of its deploy. An occurrence is recorded **before** it runs, so a restart in the same minute cannot run it twice. Occurrences that pass while the agent is down are **not** made up.
 - A run that exceeds `timeout` fails with `timed out after <timeout>`. For an image app Berthy stops the job's container and removes it, so nothing of the command is left running. Docker cannot stop an exec, so a Compose job's command may still be running.
-- If a run is still going at the next scheduled time, that occurrence is skipped and recorded. A skip never alerts.
+- If a run is still going at the next scheduled time, that occurrence is skipped and recorded. A skip never alerts. A recorded skip counts as handled for the missed-run check.
+- If a scheduled occurrence has no record, the `job:<name>` check warns after a grace period and names the first unhandled slot in UTC. The grace is the time until the next slot, capped at one hour. A later recorded scheduled occurrence clears the warning; manual and backup-triggered runs do not. A failed finished run remains critical. The check starts from the latest retained scheduled occurrence if it matches the current schedule and time zone. Otherwise it starts from when this agent first saw that schedule. Changing the schedule or time zone starts a new sighting. The agent does not run missed slots to catch up.
 - The output of a run that **succeeds** is thrown away. The output of a run that **fails or times out** is kept: its last 200 lines (at most 64 KiB), with every secret value replaced by `[redacted]`, sealed in the agent's state. The record keeps the exit code and a fixed reason such as `exit status 3` or `timed out after 5s`. Read the output with `berthy job logs <name>`.
 - A non-zero exit, a missing container, a run that could not start or a timeout **fails the run and raises an alert** through the `job:<name>` check, which stays critical until a later run succeeds. When the run kept output, the alert ends with `berthy job logs <name> shows its output`. A backup's `before` job works the same way.
 - Jobs do not take the deploy lock, so they can run during a deploy. Every run is written to the audit log with `job:<name>` as the caller.
@@ -2397,7 +2535,7 @@ Every backup of the deployed manifest has a check, `backup:<name>`, that runs ev
 - **Overdue:** a scheduled backup is late (critical). An hourly backup is overdue after two hours; a daily one an hour after it should have run.
 - **Size drop:** the newest backup is under half the size of the one before (warning).
 
-`ps` and `describe` show each backup's `last_success`, `age`, `size` and `last_status`.
+The `ps` table summarizes backup ages. `describe` shows each backup’s `last_success`, `age`, `size` and `last_status`.
 
 #### Restore into a new volume
 
@@ -2528,6 +2666,15 @@ or, on the server, in a POSIX shell, copy it by hand and then move the file to a
 
 The agent makes a new key on the server, seals every secret, held request and diagnostic again in one transaction, and records `key_rotate` in the audit log with the token that asked. It never prints a key: the IDs only name keys. Then run `berthy setup` again from your machine: it saves the new key in `~/.berthy/keys`, beside the copy of the old one. The last line is the way to copy it by hand (see [Copying by hand](#copying-by-hand)). Keep the old copy as long as you keep a state snapshot from before the rotation, because that snapshot opens only with the old key.
 
+Until a regular file with the new key's expected setup filename exists under `~/.berthy/keys`, `berthy doctor` prints, for example:
+
+<!-- berthy-output: doctor.golden lines=15-15 -->
+```text
+warning: this machine has no saved copy of the current state key 3f2a9c01e4b7d210. Run remote berthy setup for todo/prod from this machine without --key-file to save a copy.
+```
+
+The warning clears when a regular file exists at that filename. Doctor cannot detect a manually named copy. Leave out `--key-file`: it supplies a key to setup, and the old copy will not match the rotated server's key.
+
 The old key stays on the server as `/var/lib/berthy/environments/todo/prod/key.prev` until the next state snapshot succeeds with the new key. Then the agent deletes it. Until then `berthy doctor` shows a `state_key` check. Without a `state_backup` block no snapshot runs, so the previous key stays; delete it yourself when you no longer need it.
 
 If the rotation ends with `key_rotation_incomplete`, the agent uses the new key but its key files are not in place yet. Setup then saves no copy. On the server, find and fix what kept the agent from putting its key files in place (for example a leftover `<key>.prev.tmp` it cannot remove, a full disk, or wrong ownership). Do not restart the agent before that: it finishes the rotation when it starts, and it cannot start while the cause remains. Then restart it and run the same `berthy setup` command again, from this same directory and with the same environment; leave out `--new-token` if that run used it, because this run already added that admin token. If that earlier command used `--key-file`, leave `--key-file` out of this retry only: after the agent settles the rotation the saved file can still hold the old key.
@@ -2582,15 +2729,15 @@ BERTHY_TODO_PROD_TOKEN=<claude's token> \
   berthy deploy api -e prod --version sha256:<digest>
 ```
 
+The opening of a held plan looks like this:
+
+<!-- berthy-output: held-deploy.golden lines=1-5 -->
 ```text
-held for approval: 5f1c0d2a... (expires 2026-11-16T10:45:12Z)
+held for approval: 5f1c0d2a1234567890abcdef12345678 (expires 2026-11-16T12:15:00Z)
 plan:
   diff:
     image    sha256:41ab1c2d3e4f… -> sha256:9f2c0d1e2f3a…   (v1.4.2 -> v1.4.3)
     web      replicas 2 -> 3
-  app: api
-  image: ghcr.io/acme/todo-api@sha256:<digest>
-  ...
 ```
 
 A held deploy or rollback carries what it changes, so the person who approves it sees the difference and not only the target: a changed command, a removed health check or a new hostname looks different from a version bump.
@@ -2604,8 +2751,8 @@ A person with an `admin` token (not an agent token) lists, reviews and decides:
 ```bash
 berthy approvals -e prod
 berthy approvals --all -e prod
-berthy approve 5f1c0d2a -e prod
-berthy reject  5f1c0d2a -m "not during the freeze" -e prod
+berthy approve 5f1c0d2a1234567890abcdef12345678 -e prod
+berthy reject  5f1c0d2a1234567890abcdef12345678 -m "not during the freeze" -e prod
 ```
 
 `approvals` lists what is waiting: id, age, time left, who asked, and a one-line summary such as `deploy api sha256:...`, `restart api/web` or `secret set DATABASE_URL`. Under the table, each deploy or rollback that has a diff lists what it changes (`<id>: changes of <app>`, then the lines of a dry run). `--all` adds the decided and expired ones, with their status and who decided. A `read` token sees each request without its plan. The **plan**, which can repeat a command line, shows only to a `deploy` token or above.
@@ -2642,13 +2789,13 @@ Put this in the client's `.mcp.json` (adjust the paths):
 }
 ```
 
-The CLI configuration file is the same one as everywhere (`token_env` names the variable). The token comes only from the environment the client runs in; MCP never reads the credential store. Use an agent token made with `berthy token create --agent` so changes can be held for approval. It is never printed and never in a tool result. `--manifest-dir` (default `.`) is where `deploy` reads the manifest and a Compose app's file. The AI agent's `version` for `api` on prod must be a digest.
+The CLI configuration file is the same one as everywhere (`token_env` names the variable). The token comes only from the environment the client runs in; MCP never reads the credential store. Use an agent token made with `berthy token create --agent` so changes can be held for approval. It is never printed and never in a tool result. `--manifest-dir` (otherwise discovered from the working directory) is where `deploy` reads the manifest and a Compose app's file. The AI agent's `version` for `api` on prod must be a digest.
 
 The tools:
 
 | Tool | Same as | Inputs |
 | --- | --- | --- |
-| `list_resources` | `ps` | none |
+| `list_resources` | `ps --all` | none |
 | `describe_resource` | `describe` | `resource_name` (`image:`, `swarm:` or `compose:` prefix when ambiguous) |
 | `list_console_logs` | `logs` (no follow) | `resource_name`; `role`, `since`, `grep`, `tail` (default 200, at most 1000) |
 | `get_stats` | `stats` and `df` | none |
@@ -2664,7 +2811,9 @@ The tools:
 
 Its result is one of:
 
-- **Done or failed.** The operation is followed for at most 10 minutes: `{"operation_id", "state", "reason"}`. Any state but `succeeded` is marked as a tool error, with a pointer to `get_deploy_diagnostics`.
+- **Done or failed.** For an admitted deploy, rollback, restart, or restore, the tool follows the operation for up to 10 minutes and returns `operation_id`, `state`, and any `reason`. A recorded unsuccessful state is a tool error. Failed deploys and rollbacks also point to `get_deploy_diagnostics`.
+- **Still running.** If the 10-minute limit ends while waiting for the next healthy poll, the result reports `state: "running"`.
+- **Outcome unknown.** The tool retries status transport failures for up to two minutes from the start of the first status GET, within the overall 10-minute limit. If the wait ends during an unresolved read, or the agent refuses a watch request or sends an invalid status response, the tool returns an error with the admitted `operation_id`, `state: "unknown"`, and scoped `diagnostics` and `cancel` commands. The operation may continue.
 - **Held.** On a protected environment: `{"status": "held for approval", "approval_id", "expires", "plan"}`. It is not an error. The AI agent must tell the person to run `berthy approve <id>`, and must not retry. The plan of a deploy or rollback has a `diff`, and the text of the answer lists its lines (`changes of <app>:` and one line each), as the text of a `dry_run` of a deploy or rollback does. `list_approvals` shows later whether it was approved, rejected or expired.
 - **Plan.** With `dry_run`: `{"dry_run": true, "plan": ...}`. Never held.
 - **Refused.** The wrong scope, a held deploy lock, an unknown app: a tool error with the agent's message.
@@ -2691,12 +2840,14 @@ berthy ui -e prod
 
 A full-screen live view, built for reading first. It needs a real terminal (it refuses to start without one), works at 80×24 and up, and follows your terminal's light or dark colours. `NO_COLOR=1` turns colours off; every state also has a glyph and a word, so nothing depends on colour. It uses the same configuration and token as every other command. A `read` token shows every view. The token is never drawn, logged or written.
 
+Without `-e`, `berthy ui` opens the only eligible configured context or offers a picker when there are several. `--project` and `BERTHY_ENV` filter the choices; when `BERTHY_ENV` is set, a project in the current manifest selects that project. The picker lists names not in the config with a suggestion to use `berthy context add`. If a name is configured at another URL, the notice names that URL instead. Use Page Up and Page Down to scroll the notices. Configure a name before selecting it. An older agent without hosted listing leaves the configured choices available. An explicit `-e` opens its resolved context directly.
+
 The header shows the environment, a badge when it is protected, and the host. Four tabs:
 
 | Tab | What it shows |
 | --- | --- |
-| **Apps** | A table of apps: kind, roles, replicas (running/desired), health (`●` healthy, `◐` starting, `✖` unhealthy, `○` none), version, and the age of the newest backup (red when the last run failed). `/` filters by name. `enter` opens the app's detail: roles and replicas (state, health, restarts, out-of-memory kills), the last ten deploys with the reason of a failed one, its jobs and backups. `l` follows its logs. |
-| **Logs** | A picker of apps, then the followed logs of the chosen one: the last 200 lines and what comes, with time, source (role and the first 6 characters of the container id, such as `web.f77449`) and stream (stderr is tinted). `f` pauses and resumes following. `p` shows one replica's lines, then the next one's, then all of them. `/` greps with a regular expression (smart case) over the last 5,000 lines. A dropped stream reconnects by itself. |
+| **Apps** | Managed apps appear by default; `a` toggles all visible workloads. The scope is shared with the Logs picker, and the pane title shows it. App is the managed key or the Docker name for an unmanaged workload; the wide table also shows Docker name, kind, roles, replicas (running/desired), health (`●` healthy, `◐` starting, `✖` unhealthy, `○` none), version and backup age. `/` filters by app or Docker name. `enter` opens details with the full service names or Compose project, replicas, deploys, jobs and backups. Scroll to see long names at narrow widths. `l` follows logs. Older agents without ownership metadata show all workloads. |
+| **Logs** | A picker of apps shares the Apps scope; `a` toggles managed apps and all visible workloads in the picker. Selecting an app follows its logs: the last 200 lines and what comes, with time, source (role and the first 6 characters of the container id, such as `web.f77449`) and stream (stderr is tinted). `f` pauses and resumes following. `p` shows one replica's lines, then the next one's, then all of them. The pane shows up to the first 2 KiB of each message's sanitized text, followed by `…[truncated]` if it cuts the text. `/` greps the full retained message with a regular expression (smart case) over the last 5,000 lines. To copy the full retained text, use `berthy logs <app> --json`. A dropped stream reconnects by itself. |
 | **Server** | Meters for CPU, memory, swap and every mount, load, network and disk traffic, a CPU sparkline, Docker's disk usage, and containers sorted by CPU. |
 | **Approvals** | The changes AI agents asked for, those that wait first, with who asked and the time left. `enter` shows the request and its plan, and a countdown. |
 
@@ -2716,7 +2867,8 @@ The status line shows the connection (`agent unreachable — retrying in 4s` whe
 | `a`, `x` | Approve, reject the selected pending request on the Approvals tab |
 | `r` | Refresh now |
 | `?` | Help |
-| `q`, `ctrl+c` | Quit |
+| `q` | Quit with exit `0` |
+| `ctrl+c` | Interrupt and exit `130` |
 
 #### Actions
 
@@ -2776,7 +2928,7 @@ Only an `admin` token can pass `--allow-recreate`. On a protected environment an
 berthy prune -e prod
 ```
 
-`prune` removes old images and stopped containers now (it needs an `admin` token). It never removes volumes. A deploy already does this after each success, keeping the images of the last `retain` deploys. Containers of finished migration steps and timed-out commands stay until `prune` removes them; their output is already in the diagnostics.
+`prune` needs an `admin` token. It removes images Berthy acquired when they are unused by containers and services and unneeded by any applied app's retained releases. A removed app keeps bounded history and protects no image. Prune also removes stopped, journaled hooks and migration containers, including ones whose operation journal has expired. It leaves volumes alone.
 
 #### Remove one app
 
@@ -2843,7 +2995,7 @@ The order:
 
    | Flag | Meaning |
    | --- | --- |
-   | `--project <name>` | The project the snapshot belongs to. May be omitted when the manifest in `--manifest-dir` (default `.`) names it, or when only one project in the bucket has the snapshot's environment. |
+   | `--project <name>` | The project the snapshot belongs to. May be omitted when the manifest in `--manifest-dir` (otherwise discovered from the working directory) names it, or when only one project in the bucket has the snapshot's environment. |
    | `--manifest-dir <dir>` | Directory of the manifest, used when `--project` is omitted. |
    | `--endpoint <url>` | The S3-compatible endpoint. |
    | `--bucket <name>` | The bucket. |
@@ -2857,7 +3009,7 @@ The order:
 3. **Set up the server with the saved key.**
 
    ```bash
-   berthy setup -e prod --host ops@10.0.0.5 --listen 10.0.0.5:7710 \
+   berthy setup -e prod --host ops@192.168.50.5 --listen 192.168.50.5:7710 \
      --key-file ~/.berthy/keys/berthy.todo.prod.91c0aa11bb22cc33.key --config ~/.config/berthy/config.json
    ```
 
@@ -2889,7 +3041,7 @@ Practise this on a test server before you need it.
 
 ### Commands
 
-Every command that talks to an agent needs `-e <env>`, or else `$BERTHY_ENV` when `-e` is not given. A given `-e` wins. It picks the project with `--project`, else from the manifest directory, else the only project that has that environment. It reads the CLI configuration file that [How to read the commands](#how-to-read-the-commands) describes; `--config <file>` names another. The tables list only the other flags. Most commands take `--json`.
+Commands that target one environment need `-e <env>`, or else `$BERTHY_ENV` when `-e` is not given; `ui` can also choose a configured context at startup. A given `-e` wins. It picks the project with `--project`, else from the manifest directory, else the only project that has that environment. It reads the CLI configuration file that [How to read the commands](#how-to-read-the-commands) describes; `--config <file>` names another. The tables list only the other flags. Most commands take `--json`. `context current` uses the same environment and project selection offline. `context list --check` checks every configured entry with that entry's own URL and credential; it takes no environment selector.
 
 A name from the manifest's `aliases` runs the command line it stands for; see [Aliases](#aliases). It is expanded before any flag is checked. Quotes are not interpreted, `-e` and `--config` are not allowed in it, the environment comes from `-e` or `$BERTHY_ENV` as for other agent commands, the arguments you give after the name are appended, and the MCP server does not offer it.
 
@@ -2899,7 +3051,7 @@ Scope is the least token that may run the command. `read` < `deploy` < `admin`.
 
 | Command | Scope | Flags and arguments | What it does |
 | --- | --- | --- | --- |
-| `ps` | read | | Apps, roles, replicas, health, running version, backup ages. |
+| `ps` | read | `--all`, `--json` | Managed apps, roles, Docker names, replicas, health, running images and backup ages. `--all` includes other visible workloads. |
 | `describe <app>` | read | | One app in full: roles, tasks, last deploys, job results, and the drift from its applied release. |
 | `logs <app>` | read | `--follow`/`-f`, `--tail <n>`, `--since <duration or time>`, `--grep <regex>`, `--role <name>`, `--replica <id>` | Container logs, read from Docker. |
 | `stats` | read | `--watch`, `--since <duration up to 1h>` | Server and container metrics. |
@@ -2907,7 +3059,7 @@ Scope is the least token that may run the command. `read` < `deploy` < `admin`.
 | `history <app>` | read | `--diff <release id> [<other release id>]` | Releases and failed deploys, with reasons and operation ids. With `--diff`, what a release changes compared with another. |
 | `wait <app>` | read | `--healthy`, `--role <name>`, `--timeout <duration up to 10m>` | Block until the app is healthy. Exit 0 when it is. |
 | `doctor` | read | | The agent's own checks. Exit 1 when a critical one fails. |
-| `checks` | read | | Stored state of every probe and built-in condition. |
+| `checks` | read | `--cluster`, `--json` | Stored checks for the selected environment. `--cluster` shows the server's stored checks and their hostname. |
 | `jobs` | read | | Every job, its schedule, next occurrence and last run. |
 | `audit` | read | | The last 100 changes: who, what, when, outcome. |
 | `agent-info` | read | | Environment, host, protected flag, agent version. |
@@ -2923,8 +3075,8 @@ Every one of these also reads `-e` and `--config`. All accept `--json` except `s
 
 | Command | Scope | Flags it reads | What it does |
 | --- | --- | --- | --- |
-| `deploy <app>` | deploy | `--dry-run`, `--request-id`, `--manifest-dir`, `--version`, `--commit`, `--adopt`, `--replace-existing`, `--allow-recreate` | Deploy an image app or a Compose app. On a protected environment a human admin may give a tag. After checkout is frozen the CLI resolves that tag, shows the pinned digest and plan, and asks before admission. CI and agent tokens still give a digest. |
-| `deploy` (no app) | deploy | `--dry-run`, `--manifest-dir`, `--version` (repeatable, `<app>=<ref>`), `--commit` | Deploy every app of the manifest in `depends_on` order and stop at the first failure. An image app given no version keeps the one it runs. An interactive protected selection checks every plan before one confirmation. A plain or digest batch submits in order after preflight. Refuses `--adopt`, `--replace-existing`, `--allow-recreate` and `--request-id`. |
+| `deploy <app>` | deploy | `--dry-run`, `--diff`, `--detailed-exitcode`, `--request-id`, `--manifest-dir`, `--version`, `--commit`, `--adopt`, `--replace-existing`, `--allow-recreate` | Deploy an image app or a Compose app. `--diff` shows a field comparison in a dry run or before rollout. On a protected environment a human admin may give a tag. After checkout is frozen the CLI resolves that tag, shows the pinned digest and plan, and asks before admission. CI and agent tokens still give a digest. |
+| `deploy` (no app) | deploy | `--dry-run`, `--diff`, `--detailed-exitcode`, `--manifest-dir`, `--version` (repeatable, `<app>=<ref>`), `--commit` | Deploy every app of the manifest in `depends_on` order and stop at the first failure or hold. An image app given no version keeps the one it runs. `--diff` shows the field comparison for each app as it is reached. An interactive protected selection checks every plan before one confirmation. Refuses `--adopt`, `--replace-existing`, `--allow-recreate` and `--request-id`. |
 | `promote <app>` | deploy | `--from` (required), `--dry-run`, `--request-id`, `--manifest-dir`, `--commit` | Deploy the applied release of the same app in `--from` to this environment after a pinned preview and confirmation. |
 | `apply` | deploy | `--dry-run`, `--manifest-dir`, `--commit` | Apply the environment settings of the manifest (probes, peers, alerts, destinations, telemetry and the rest) without deploying an app. Prints the changes, or `no changes`. Refused while the lock is held. |
 | `rollback <app>` | deploy | `--dry-run`, `--request-id`, `--to`, `--revert-schema`, `--adopt`, `--replace-existing`, `--allow-recreate` | Return to the previous release, or the one named by `--to`. The environment's settings stay as they are. |
@@ -2966,7 +3118,7 @@ The read commands in the tables above (`wait`, `history`, `audit`, `lock status`
 
 Using `--allow-recreate`, `--adopt`, `--replace-existing` or `--revert-schema` also needs an `admin` token, whatever command carries it.
 
-Flags that belong to one command only: `--revert-schema` (`rollback`), `--commit` (`deploy`, `apply`, `ingress apply` and `promote`), `--version` (`deploy`), `--from` (`promote`), `--to` (`rollback`), `--confirm` and `--tunnel` (`destroy`), `--into` and `--exec` (`restore`), `--registry` (`secret set <NAME>`), `--replace`, `--bytes` and `--format` (`secret generate <NAME>`), `--replicas` (`scale`), `--run` (`job logs`), `--volumes` (`remove` and `destroy`), `--all` (`approvals`), `--backup` (`backup list`), `--scope`, `--agent` and `--expires` (`token create`).
+Flags that belong to one command only: `--detailed-exitcode` (`deploy`), `--revert-schema` (`rollback`), `--commit` (`deploy`, `apply`, `ingress apply` and `promote`), `--version` (`deploy`), `--from` (`promote`), `--to` (`rollback`), `--confirm` and `--tunnel` (`destroy`), `--into` and `--exec` (`restore`), `--registry` (`secret set <NAME>`), `--replace`, `--bytes` and `--format` (`secret generate <NAME>`), `--replicas` (`scale`), `--run` (`job logs`), `--volumes` (`remove` and `destroy`), `--all` (`approvals`), `--backup` (`backup list`), `--scope`, `--agent` and `--expires` (`token create`).
 
 `--dry-run` prints the plan and changes nothing. It is available only where the table lists it. For `secret generate <NAME>`, a dry run also says when a real run would be refused without `--replace`. `backup run`, `job run`, `job cancel`, `state-backup`, `alerts test`, `approve` and `reject` have no dry run, so they refuse it. `--request-id` is for retries; the CLI makes a fresh one for each command.
 
@@ -2974,9 +3126,10 @@ Flags that belong to one command only: `--revert-schema` (`rollback`), `--commit
 
 | Command | Flags | What it does |
 | --- | --- | --- |
-| `setup` | `-e`, `--project`, `--host`, `--server`, `--local`, `--listen` (first run; optional when setup picks the server from the manifest and it has `address`), `--config`, `--manifest-dir`, `--network`, `--protected`, `--no-install-docker`, `--dry-run`, `--json`, `--verbose`, `--binary`, `--key-file`, `--new-token`, `--show-token` | Prepare a server and install or upgrade the agent, or add a hosted environment to one that already runs, over SSH or on the server. Exit 0 all steps fine, 1 a step failed, 2 wrong command line. Run one setup at a time against a server. |
+| `setup` | `-e`, `--project`, `--host`, `--server`, `--local`, `--listen` (first run; optional when setup picks the server from the manifest and it has `address`), `--config`, `--manifest-dir`, `--network`, `--protected`, `--no-install-docker`, `--dry-run`, `--json`, `--verbose`, `--binary`, `--key-file`, `--new-token`, `--show-token`, `--cluster-alerts FILE\|none`, `--cluster-secret NAME`, `--remove`, `--purge` (with `--remove`) | Prepare a server, install or upgrade the agent, manage hosted environments, and configure server alerts over SSH or on the server. Exit 0 when setup succeeds, 1 when a step fails or the manifest could not be loaded before setup starts, 2 for invalid command-line usage, and 130 when interrupted with Ctrl-C. Run one setup at a time against a server. |
 | `context add` | `--project`, `-e`, `--url`, `--token-env`, `--save-token`, `--config` | Add or replace one environment of one project in the CLI configuration. Prints `added`, `updated`, or `already`. With `--save-token`, reads the token and saves it in the credential store. Needs no agent. |
-| `context list` | `--config`, `--json` | One row per context: project, environment, URL, token variable, `yes` or `no` for whether the variable is set, and `stored`, `not stored`, or `unknown` for the stored token. Never a token. An empty or missing file prints nothing. |
+| `context current` | `-e`, `--project`, `--config`, `--manifest-dir`, `--json` | Show the effective target and where each choice came from, without contacting the agent or reading credentials. |
+| `context list` | `--config`, `--check`, `--json` | With `--check`, ask each agent to confirm its project and environment; exit 1 if any check fails. One row per context: project, environment, URL, token variable, `yes` or `no` for whether the variable is set, and `stored`, `not stored`, or `unknown` for the stored token. Never a token. With no entries, or a missing file, prints `no contexts configured`; with `--json`, `[]`. |
 | `context remove` | `--project`, `-e`, `--config`, `--delete-token` | Remove one context from the CLI configuration. `--delete-token` deletes its stored token first. |
 | `version` | `--json` | The CLI's version and platform. |
 | `config validate` | `-e`, `--manifest-dir` | Check the merged manifest. Prints `manifest valid`. |
@@ -2986,7 +3139,7 @@ Flags that belong to one command only: `--revert-schema` (`rollback`), `--commit
 | `agent token` | `--project`, `-e`, `--agent`, `--name`, `--scope read\|deploy\|admin`, `--config` | Make a token offline and print it once, with its digest and the object for the `tokens` list of `agent.json`, and a `context add` line for another machine. No agent, no network. To make a token on a running agent, use `token create`. |
 | `state-restore` | `--project`, `--manifest-dir`, `--endpoint`, `--bucket`, `--region`, `--object`, `--out`, `--key-file` | Rebuild the agent's state from a snapshot. `--project` may be omitted when the manifest or the bucket names one project for the snapshot's environment. Credentials from `BERTHY_S3_ACCESS_KEY` and `BERTHY_S3_SECRET_KEY`. |
 | `agent` | `--config <file>` | Run the agent (Linux only). `berthy.service` runs this. |
-| `ui` | `-e`, `--config` | The terminal UI. |
+| `ui` | `-e`, `--project`, `--config` | The terminal UI. Without `-e`, opens one eligible context or offers a picker. |
 | `mcp` | `-e`, `--config`, `--manifest-dir` | The MCP server on standard input and output. |
 
 `setup` is the only command that uses SSH. It uses your own `ssh`, needs root or passwordless `sudo` on the server, is not available through the API or MCP, and is not recorded in the agent's audit log (the server's SSH and `sudo` logs record it). `context` edits the CLI configuration on this machine and contacts no agent. Every other command goes through the agent's API.
@@ -2995,10 +3148,12 @@ Flags that belong to one command only: `--revert-schema` (`rollback`), `--commit
 
 | Code | Meaning |
 | --- | --- |
-| `0` | Done. For `deploy`, `rollback`, `restart` and the like: the operation `succeeded`. For `job run`, `backup run`, `state-backup`: the run succeeded. For `doctor`: no critical check failed. |
-| `1` | Failed: the operation `failed`, `rolled_back`, `interrupted` or needs `recovery_required`; the agent refused (the message says why); the agent could not be reached; the CLI configuration file could not be read (the message names it); a setup step failed. |
-| `2` | The command line is wrong: an unknown flag, a missing argument, a missing `-e`. |
+| `0` | Done. For `deploy`, `rollback`, `restart` and the like: the operation `succeeded`. For `job run`, `backup run`, `state-backup`: the run succeeded. For `doctor`: no critical check failed. For a detailed deploy preview: all selected apps are unchanged. |
+| `1` | Failed: the operation `failed`, `rolled_back`, `interrupted` or needs `recovery_required`; the agent refused (the message says why); the agent could not be reached; the CLI configuration file could not be read (the message names it); a setup step failed; setup could not load the manifest (before any step runs); a detailed deploy comparison failed, was unavailable or invalid, or had blockers. |
+| `2` | The command line is wrong: an unknown flag, a missing argument, a missing `-e`. Setup prints usage with the refusal. |
 | `3` | Held for approval: an AI agent's token asked for a change on a protected environment. Not done, not failed. |
+| `4` | The outcome of an admitted operation is unknown. |
+| `5` | A detailed deploy preview succeeded and found a new or changed app. |
 
 ### Manifest keys
 
@@ -3066,12 +3221,12 @@ The manifest is `berthy.yml` plus `berthy.<env>.yml`. Unknown keys are errors. "
 | `env.template` | both | map | none | Variables whose value is built from secrets. The agent fills a template in when it deploys. The manifest and the release keep the template, and the filled value is a secret: it is redacted like one. A variable is in one of `plain`, `secret` and `template`. Names that start with `BERTHY_` are reserved. |
 | `env.template.<VAR>` | both | string | none | The variable's template: text with `${NAME}` where the value of the secret NAME goes, such as `postgres://app:${DB_PASSWORD}@db:5432/app`. `$$` writes one `$`, and any other `$` is an error. There are no defaults, no nesting and no references to variables. A reference cannot ask for URL encoding: the hex value `berthy secret generate` makes by default needs none, but a password with `@` or `/` does, so use one that has none. |
 | `deploy` | image | map | none | How a rollout of a new version runs. |
-| `deploy.deploy_timeout` | image | duration | `120s` | The longest a new version may take to become healthy. |
-| `deploy.drain_timeout` | image | duration | `30s` | Time the old version gets to finish its requests. |
+| `deploy.deploy_timeout` | image | duration | `120s` | Maximum time an image rollout waits for another replica of the new version to become healthy. Each increase in healthy replicas and each verified role starts a fresh window. Only a new high count of distinct healthy replicas renews the current role's window. |
+| `deploy.drain_timeout` | image | duration | `30s` | Time the old version gets to finish its requests. Once Berthy confirms the new replicas are healthy, it allows this duration plus 15 seconds for Swarm to complete the update and the old tasks to drain. |
 | `deploy.start_attempts` | image | integer | `3` | Failed task starts that a rollout tolerates before it gives up, from 1 to 10. |
 | `deploy.order` | image | string | none | How an update replaces each role's old version. `start-first` starts the new one beside the old one. `stop-first` stops the old one before the new one starts, so two versions never write a volume at once. Empty: `stop-first` for a role that mounts a read-write volume, and `start-first` for any other role. `config validate` warns about `start-first` on a role with a read-write volume, and about more than one replica of one. One of `start-first`, `stop-first`. |
 | `deploy.verify` | image | boolean | `true` | Whether a deploy checks, once the new version serves, that each role with a `port` answers on the shared network and that each of its `hostnames` answers from outside. A check that fails only warns: the deploy still succeeds. `false` turns both off. |
-| `deploy.retain` | image | integer | `5` | The number of deploys whose images are kept, at least 1. |
+| `deploy.retain` | both | integer | `5` | The number of recent releases and, separately, terminal operation journals kept per app, at least 1. The applied release is kept as well. A value of 1 leaves no previous release for an ordinary rollback. |
 | `hooks` | image | map | none | Steps that run around a deploy. An overlay's list replaces the base manifest's. |
 | `hooks.pre_deploy` | image | list | none | Steps that run in order before the new version starts. A failed step stops the deploy. |
 | `hooks.post_deploy` | image | list | none | Steps that run in order after the new version is serving. |
@@ -3089,13 +3244,14 @@ Roles belong to image apps.
 | `user` | string | the image's | The user the container runs as: a name or a number, with a group after a colon, such as `1000:1000`. |
 | `replicas` | integer | `1` | The number of replicas, at least 1. |
 | `port` | integer | none | The port the role listens on, from 0 to 65535. Needed for `hostnames`. |
-| `health` | map | none | The container health check, with the fields Docker uses. A new version must pass it before it takes traffic. |
-| `health.test` | list | required | The command, as a list that starts with `CMD` or `CMD-SHELL`. Exit code 0 means healthy. The image must contain the command. |
-| `health.interval` | duration | `30s` | Time between checks. |
-| `health.timeout` | duration | `30s` | The longest one check may take. |
-| `health.start_period` | duration | `0s` | Grace time after the container starts. Failures in it do not count. |
-| `health.start_interval` | duration | `Docker's` | Time between checks during the start period. Check that your Docker version supports it for Swarm services. |
-| `health.retries` | integer | `3` | Failed checks in a row before the container is unhealthy, at least 1. |
+| `health` | map | the image's | Readiness for a Swarm image role. Set exactly one of `test` and `uptime`. |
+| `health.test` | list | none | The command, as a list that starts with `CMD` or `CMD-SHELL`. Exit code 0 means healthy. The image must contain the command. |
+| `health.uptime` | duration | none | How long each Swarm task must stay running before Berthy counts it as ready. Use a positive duration shorter than `deploy.deploy_timeout`, such as `20s`. Set uptime alone. Berthy disables Docker health checks for the role. |
+| `health.interval` | duration | 30s for test | Time between Docker command checks. |
+| `health.timeout` | duration | 30s for test | The longest one Docker command check may take. |
+| `health.start_period` | duration | 0s for test | Grace time after the container starts. Docker ignores command check failures during this time. |
+| `health.start_interval` | duration | Docker's for test | Time between command checks during the start period. Confirm Swarm support in your Docker version. |
+| `health.retries` | integer | 3 for test | Failed command checks in a row before Docker marks the container unhealthy, at least 1. |
 | `volumes` | list | none | Named volumes to mount, each `name:/absolute/path`, with `:ro` or `:rw` at the end. A named volume, never a host path. |
 | `resources` | map | none | Resource limits of each container. |
 | `resources.cpu` | string | no limit | Cores, as a string such as `"0.5"`. |
@@ -3207,7 +3363,7 @@ A probe has exactly one of `http`, `tcp` and `service`.
 | `telegram` | map | none | Alerts to one Telegram chat. |
 | `telegram.bot_token_secret` | secret name | required | The secret that holds the bot token. |
 | `telegram.chat_id` | string | required | A numeric chat ID, or `@channel_name`. Quote it. |
-| `webhook` | map | none | Alerts as an HTTP POST of a small JSON document: `environment`, `kind` (`check` or `deploy`), `name`, `state`, `detail`, `since` and `text`, the line Telegram would get. It holds no application output and no secret value. |
+| `webhook` | map | none | Alerts as an HTTP POST of a small JSON document: `project`, `environment`, `kind` (`check`, `deploy` or `test`), `name`, `state`, `detail`, `since` and `text`, the line Telegram would get. It holds no application output and no secret value. |
 | `webhook.url_secret` | secret name | required | The secret that holds the URL, an `http` or `https` URL with a host. The URL is often the credential, so it is never in the manifest. |
 | `heartbeat` | map | none | Dead man's switch: the agent sends one `GET` to a URL every `interval` while it runs and Docker answers, with a 5-second timeout and no retries. A service that watches for the pings raises the alarm when they stop. `berthy checks` and `doctor` show a `heartbeat` entry with the time of the last accepted ping. It is `unknown` when the URL cannot be reached, and it never alerts. |
 | `heartbeat.url_secret` | secret name | required | The secret that holds the URL, an `http` or `https` URL with a host. A 2xx answer counts as accepted. |
@@ -3253,9 +3409,18 @@ The agent reads one JSON file, `/etc/berthy/agent.json`, which `berthy setup` wr
 | `docker_socket` | no | Path to the Docker socket. Default `/var/run/docker.sock`. |
 | `approval_ttl` | no | How long a held request waits, a Go duration of at least `1m`. Default `15m`. |
 | `compose_command` | no | The Compose command as a list. Default `["docker", "compose"]`. The Compose plugin must be installed system-wide, or this must name a standalone Compose binary. |
+| `log_format` | no | `text` (default) writes readable key-value records. `json` writes one JSON object per log line. |
+| `log_level` | no | `info` (default) shows info and higher levels. `debug` also shows Docker API timing records. |
 | `cloudflare_api_url` | no | Overrides the Cloudflare API base URL. `https`, or `http` on a loopback host. For tests. |
 | `telegram_api_url` | no | Overrides the Telegram Bot API base URL. Same rule. For tests. |
+| `cluster` | yes | The server's `state_dir` and `key_file` plus optional `alerts`. Setup uses `/var/lib/berthy/cluster/state` and `/var/lib/berthy/cluster/key`. These paths must be separate from all hosted state directories, keys and key rotation files. |
 | `environments` | yes, at least one | List of hosted environments. Each entry is below. A (project, environment) pair, a `state_dir`, a `key_file` and a `network` each appear once in the file. |
+
+Restart `berthy.service` after changing `log_format` or `log_level`. Setup preserves explicit logging settings on subsequent runs.
+
+Search the agent's journal for the `operation_id` printed by the CLI. The `operation started` and `operation ended` records include `project`, `environment`, `operation_id`, `operation_kind`, and `actor`. The end record includes the committed `state`.
+
+At `debug` level, each `docker call` record includes `method`, an endpoint template such as `/images/{ref}/json`, the HTTP `status`, and `duration_ms`. Status `0` means the call failed before receiving an HTTP response. HTTP calls are timed through the close of their response body, including streamed pulls and the Docker event feed. Attach and exec upgrades are timed through the handshake.
 
 Each entry of `environments`:
 
@@ -3273,9 +3438,13 @@ Example (the digest is a placeholder):
 
 ```json
 {
-  "listen": "10.0.0.5:7710",
+  "listen": "192.168.50.5:7710",
   "docker_socket": "/var/run/docker.sock",
   "approval_ttl": "15m",
+  "cluster": {
+    "state_dir": "/var/lib/berthy/cluster/state",
+    "key_file": "/var/lib/berthy/cluster/key"
+  },
   "environments": [
     {
       "project": "todo",
@@ -3321,6 +3490,7 @@ See [step 12](#step-12-the-terminal-ui).
 | `/etc/berthy/agent.json` | The agent's configuration. Owner `berthy:berthy`, mode `0600`. `/etc/berthy` is `root:berthy`, mode `0750`. |
 | `/etc/systemd/system/berthy.service` | The service. It runs `berthy agent --config /etc/berthy/agent.json` as the `berthy` user in the `docker` group, with `StateDirectoryMode=0700`. |
 | `/var/lib/berthy/environments/<project>/<environment>/state/` | One hosted environment's state: `state.db` (SQLite), and `compose/<app>/` with each Compose app's stored files and `.env`. |
+| `state.db.prev`, `state.db-wal.prev`, and `state.db.prev.manifest` in each previous state directory | Setup keeps one generation of the database and its WAL when present, along with a manifest of what existed. Owner `berthy`, mode `0600`. The copies can hold encrypted secrets. |
 | `/var/lib/berthy/environments/<project>/<environment>/key` | That environment's encryption key. `berthy:berthy`, mode `0600`. Never uploaded. |
 | `/var/lib/berthy/environments/<project>/<environment>/key.prev` | The key from before the last rotation, kept until the next state snapshot succeeds. `key.next` exists only while a rotation runs. |
 
@@ -3332,7 +3502,7 @@ Besides these, Berthy creates Docker objects: Swarm services named `<project>-<e
 
 - **One agent per server, any number of hosted environments.** Image apps are Swarm services, so a three-server Swarm cluster needs no redesign, but v1 does not set one up. `berthy setup` starts a single-node Swarm. Joining servers, placement settings and merged views are a later, optional phase.
 - **No upgrade in place from a release before projects.** Move the old configuration, state and key aside, then run setup again ([A server set up before projects](#a-server-set-up-before-projects)).
-- **No command that removes a hosted environment** from a server. After `destroy`, stop the agent, remove its entry and directory by hand, and restart the agent only if at least one hosted environment remains.
+- **The agent needs at least one hosted environment.** After `destroy`, [use setup to remove a hosted environment](#more-than-one-project-or-environment-on-a-server) when the server still hosts another pair. Removing the final pair requires decommissioning the server separately.
 - **Host ports are shared** by everything on a server. Two hosted environments cannot both publish the same host port.
 - **Plain HTTP over a private network.** The agent has no TLS. It relies on the private network for encryption and authenticates every request with a token. Do not expose its port to the internet.
 - **No proxy and no certificates.** Berthy ships no reverse proxy. Public traffic enters through Cloudflare Tunnel (managed) or an app you run yourself.
