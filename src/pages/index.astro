@@ -551,10 +551,13 @@ const plain = (text: string) => text.replace(/`/g, '');
       >
         {SITE.release}
       </a>
-      . Berthy’s tests run against a real Docker Swarm, a real registry and fakes for the rest. On
-      2026-11-17 it was also run against a real Ubuntu server, real Cloudflare and GHCR. Telegram
-      alerts, OpenTelemetry backends and S3 backups have not yet been run against the real services.
-      Expect to find edge cases, and try a non-production environment first.
+      . Berthy’s tests run against a real Docker Swarm, a real registry and fixtures. On 2026-11-17
+      it was also run against a real Ubuntu server, real Cloudflare and GHCR. On 2026-12-04 the
+      owner ran v1.0.0-rc.1 on two Ubuntu VMs on a LAN, restored encrypted PostgreSQL backups from
+      Cloudflare R2, and rebuilt the second server from an R2 state snapshot. The rebuilt agent
+      reused the existing Cloudflare tunnel and delivered Telegram and webhook alerts. The guide
+      lists the remaining gaps. Expect to find edge cases, and try a non-production environment
+      first.
     </p>
     <div class="mt-6 flex flex-wrap gap-3">
       <Button
