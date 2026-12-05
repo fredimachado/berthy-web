@@ -492,6 +492,49 @@ const plain = (text: string) => text.replace(/`/g, '');
     </ul>
   </Section>
 
+  <!-- Terminal UI -->
+  <Section
+    id="terminal-ui"
+    size="wide"
+    eyebrow="Terminal UI"
+    title="A live view of the environment"
+    description="berthy ui shows the apps, their logs, the server's metrics and the changes AI agents asked for. It uses the same configuration and token as every other command."
+  >
+    <figure class="overflow-hidden rounded-xl border border-[#2a2740] bg-[#1e1e2e] text-left shadow-md">
+      <div
+        class="flex items-center gap-3 border-b border-[#2a2740] bg-[#16131f] py-2 pr-2 pl-4"
+        aria-hidden="true"
+      >
+        <span class="flex gap-1.5">
+          <i class="size-2.5 rounded-full bg-[#3e3a5c]"></i>
+          <i class="size-2.5 rounded-full bg-[#3e3a5c]"></i>
+          <i class="size-2.5 rounded-full bg-[#3e3a5c]"></i>
+        </span>
+        <span class="font-mono text-xs text-[#8b87a3]">berthy ui -e dev</span>
+      </div>
+      <img
+        src="/media/berthy-ui.gif"
+        width="1400"
+        height="820"
+        loading="lazy"
+        decoding="async"
+        class="block h-auto w-full"
+        alt="A recording of berthy ui. The Apps tab lists 14 apps with their replicas and health. Opening an app shows its roles, containers and recent deploys; barista runs two replicas. The Logs tab follows barista's logs, then shows one replica's lines. The Server tab shows CPU, memory, load, disks and the containers sorted by CPU while orders come in."
+      />
+    </figure>
+    <p class="mt-4 text-sm text-fg-muted">
+      Four tabs: Apps, Logs, Server and Approvals. <code class="font-mono text-fg">enter</code>{' '}
+      opens an app's replicas, deploys, jobs and backups. <code class="font-mono text-fg">p</code>{' '}
+      shows one replica's log lines, then the next one's, then all of them. The Server tab shows
+      CPU, memory, disks, load and the containers sorted by CPU. It needs a real terminal, works at
+      80×24 and up, and a <code class="font-mono text-fg">read</code> token shows every view.{' '}
+      <a class="underline underline-offset-2 hover:text-fg" href="/docs/the-terminal-ui/">
+        The terminal UI
+      </a>
+      .
+    </p>
+  </Section>
+
   <!-- How it works -->
   <Section
     id="how-it-works"
