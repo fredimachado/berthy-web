@@ -11,6 +11,7 @@ import CopyCommand from '../components/CopyCommand.astro';
 import Tabs from '../components/Tabs.astro';
 import Terminal, { type TerminalLine } from '../components/Terminal.astro';
 import HowItWorks from '../components/HowItWorks.astro';
+import ManifestPreview from '../components/ManifestPreview.astro';
 import ComparisonTable, { type Column, type Row } from '../components/ComparisonTable.astro';
 import Icon from '../components/Icon.astro';
 import { SITE } from '../lib/site.ts';
@@ -344,6 +345,27 @@ const plain = (text: string) => text.replace(/`/g, '');
       </p>
     </div>
   </Container>
+
+  <!-- Live preview of the manifest -->
+  <Section
+    id="manifest"
+    size="wide"
+    eyebrow="Live preview"
+    title="The manifest lives in your repository"
+    description="Pick what the todo app from the user guide needs, and watch its berthy.yml change. The CLI sends this file, as committed, with every deploy."
+  >
+    <ManifestPreview />
+    <p class="mt-4 text-sm text-fg-muted">
+      Every combination passes <code class="font-mono text-fg">berthy config validate</code>. A real
+      repository keeps what changes per environment, such as{' '}
+      <code class="font-mono text-fg">protected: true</code> for prod, in an overlay like{' '}
+      <code class="font-mono text-fg">berthy.prod.yml</code>.{' '}
+      <a class="underline underline-offset-2 hover:text-fg" href="/docs/write-the-manifest/">
+        Write the manifest
+      </a>
+      .
+    </p>
+  </Section>
 
   <!-- A real session -->
   <Container size="narrow" class="pb-8">
