@@ -16,8 +16,9 @@ npm run sync-docs    # refresh the docs snapshot from the berthy repository
 npm run build        # build from the local docs snapshot and index with Pagefind, into dist/
 npm run preview      # serve dist/ (the search works here)
 npm run check        # astro check (types, templates)
-npm test             # unit tests for the docs splitter (node --test)
+npm test             # unit tests for the docs splitter and the live preview (node --test)
 npm run check:links  # every internal link and #fragment in dist/ resolves
+npm run check:preview  # every manifest the live preview can show passes berthy config validate
 npm run format       # Prettier with the Astro plugin
 ```
 
@@ -25,7 +26,10 @@ Node 24 (`.nvmrc`).
 
 ## Pages
 
-- `/` the home page. Every claim on it is in the berthy README or user guide.
+- `/` the home page. Every claim on it is in the berthy README or user guide. Its live preview
+  (`src/lib/manifest-preview.ts`) builds the todo app's `berthy.yml` from the parts a visitor picks.
+  `npm run check:preview` runs `berthy config validate` on all 64 combinations; it needs a Berthy CLI,
+  so CI does not run it.
 - `/docs/` the docs landing page, and `/docs/<slug>/` for each page (46 pages, four groups).
 - `/design/` and `/design/docs-sample/` the design system showcase and a sample docs page. They are
   linked from the footer, marked `noindex` and left out of the sitemap.

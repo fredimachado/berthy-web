@@ -12,7 +12,8 @@
     "check": "astro check",
     "test": "node --test tests/*.test.ts",
     "format": "prettier --write .",
-    "check:links": "node scripts/check-links.mjs"
+    "check:links": "node scripts/check-links.mjs",
+    "check:preview": "node scripts/validate-manifest-preview.mjs"
   },
   "dependencies": {
     "@astrojs/markdown-remark": "^7.3.9",
