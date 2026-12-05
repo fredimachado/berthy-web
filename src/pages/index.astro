@@ -80,14 +80,19 @@ const features = [
     'The new version starts beside the old one, must pass its health check, then takes traffic. A failed rollout rolls back to the previous digest by itself.',
   ],
   [
-    'layers',
-    'Every app, in order',
-    '`berthy deploy` with no app deploys every app of the manifest in `depends_on` order.',
+    'cloud',
+    'Public hostnames through Cloudflare',
+    'A hostname is one line in the manifest. Berthy creates the Cloudflare Tunnel, runs its connector, and adds the route and DNS record. The connector only connects out, and publishes no port.',
   ],
   [
     'history',
     'Release history and rollback',
     'Each release records the commit and the requested tag, and `berthy rollback` goes back to any recorded release.',
+  ],
+  [
+    'layers',
+    'Every app, in order',
+    '`berthy deploy` with no app deploys every app of the manifest in `depends_on` order.',
   ],
   [
     'tags',
@@ -107,13 +112,27 @@ const features = [
   [
     'heart-pulse',
     'Health probes and alerts',
-    'Health probes and alerts to Telegram or an HTTP webhook.',
+    'HTTP, TCP and service probes, and built-in checks for disk, memory, restart loops, apps that are down, overdue backups, the tunnel and refused or expiring credentials. Alerts go to Telegram or an HTTP webhook.',
   ],
-  ['clock', 'Scheduled commands', 'Commands that run on a schedule inside app containers.'],
+  [
+    'git-compare',
+    'Drift warnings',
+    'Every five minutes Berthy compares what Docker runs with the applied release, and warns about a change made by hand. The next deploy puts it back.',
+  ],
+  [
+    'clock',
+    'Scheduled and one-off commands',
+    'Commands on a schedule inside app containers. `berthy exec` runs one in a running container, and `berthy run` runs a one-off task in a new container.',
+  ],
   [
     'hard-drive',
     'Volume backups',
-    'Backups to S3-compatible storage with restore, and snapshots of the agent’s own state.',
+    'Backups to S3-compatible storage, encrypted on the server before upload if you ask, with restore. Snapshots of the agent’s own state let you rebuild a lost server.',
+  ],
+  [
+    'import',
+    'Adopt what already runs',
+    'Berthy can take over a Swarm service or Compose app that another tool deployed, without recreating it. A dry run shows the differences first.',
   ],
   [
     'server',
@@ -125,7 +144,11 @@ const features = [
     'A terminal UI',
     '`berthy ui` for apps, logs, server metrics and approvals, with restart, rollback and approve from the keyboard.',
   ],
-  ['bot', 'An MCP server', '`berthy mcp` has the same permissions and the same holds as the CLI.'],
+  [
+    'bot',
+    'An MCP server and a skill',
+    '`berthy mcp` has the same permissions and the same holds as the CLI. `berthy skill install` gives your AI agent the Berthy workflows.',
+  ],
 ] as const;
 
 const steps = [
@@ -153,6 +176,11 @@ const steps = [
     'Deploy',
     'In CI, give the digest the build printed. At a terminal, a human admin can give a tag on a clean checkout, review the digest and confirm. Use berthy versions to list tags, or berthy promote to ship what another environment already runs.',
     '/docs/the-first-deploy/',
+  ],
+  [
+    'Put it on the internet',
+    'Optional. Add hostnames to a role, store a Cloudflare API token, and run berthy ingress apply -e prod. Berthy creates the tunnel, its connector, the routes and the DNS records, and each deploy keeps them in step.',
+    '/docs/put-it-on-the-internet/',
   ],
 ] as const;
 
@@ -202,6 +230,22 @@ const rows: Row[] = [
     'Plain Docker on one server. An optional k3s scheduler',
     'Docker Swarm',
   ]),
+  row('Databases', [
+    'Compose apps marked stateful, from your own Compose file',
+    'Accessories, managed separately from the app',
+    'Managed MySQL, PostgreSQL, MongoDB, MariaDB, libSQL, Redis',
+    'One-click databases',
+    'Plugins',
+    'Deployed as apps or one-click apps',
+  ]),
+  row('Multi-server', [
+    'One agent per server, any number of hosted environments. A Swarm cluster is not set up by Berthy yet',
+    'Yes, a list of hosts',
+    'Remote servers, or Swarm nodes',
+    'Yes, standalone servers. Swarm is deprecated',
+    'One server, or the k3s scheduler',
+    'Yes, Swarm nodes',
+  ]),
   row('Zero-downtime deploys', [
     'New version starts first and must pass its health check',
     'kamal-proxy switches traffic once the new container answers GET /up',
@@ -217,6 +261,22 @@ const rows: Row[] = [
     'Manual, to a retained image',
     '—',
     'Revert in Version History',
+  ]),
+  row('Secrets', [
+    'Encrypted in the agent, write-only',
+    '.kamal/secrets, with 1Password, LastPass and Bitwarden helpers',
+    'Environment variables, shared or per service, and external secret managers',
+    'Environment variables',
+    'Environment variables',
+    'Environment variables',
+  ]),
+  row('Public ingress and TLS', [
+    'No proxy. Optional Cloudflare Tunnel managed by Berthy',
+    'kamal-proxy, with Let’s Encrypt on a single server',
+    'Traefik. Cloudflare Tunnel by a manual guide',
+    'Traefik (default), Caddy, or your own. Cloudflare Tunnel by a manual guide',
+    'nginx by default. Caddy, HAProxy, OpenResty and Traefik also documented',
+    'nginx with Let’s Encrypt',
   ]),
   row('Backups', [
     'Volumes to S3-compatible storage on a schedule, restore, agent state snapshots',
@@ -242,6 +302,7 @@ const rows: Row[] = [
     '—',
     '—',
   ]),
+  row('Written in', ['Go, one binary', 'Ruby', 'TypeScript', 'PHP', 'Shell', 'TypeScript']),
   row('License', [
     'MIT',
     'MIT',
@@ -386,7 +447,7 @@ const plain = (text: string) => text.replace(/`/g, '');
     size="wide"
     eyebrow="Opinionated"
     title="Berthy makes choices so that you do not have to"
-    description="If you disagree with several of these, another tool in the comparison below will suit you better."
+    description="If you disagree with several of these, another tool in the comparison below might suit you better."
   >
     <ul class="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
       {opinions.map(([title, text]) => (
@@ -493,10 +554,9 @@ const plain = (text: string) => text.replace(/`/g, '');
     <p class="mb-4 max-w-3xl text-sm text-fg-muted">
       Berthy’s author wrote this comparison, so read it with that in mind. Every cell comes from the
       project’s own documentation or repository, checked on 2026-11-17. “—” means the documentation
-      checked does not say, so treat it as unknown, not as “no”. A subset of the README’s rows is
-      shown;{' '}
+      checked does not say, so treat it as unknown, not as “no”. The same rows are in{' '}
       <a class="underline underline-offset-2 hover:text-fg" href={`${readme}#how-it-compares`}>
-        the README has them all
+        the README
       </a>
       .
     </p>
