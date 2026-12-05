@@ -16,13 +16,13 @@
     "check:preview": "node scripts/validate-manifest-preview.mjs"
   },
   "dependencies": {
-    "@astrojs/markdown-remark": "^7.3.9",
-    "@astrojs/sitemap": "^3.7.5",
+    "@astrojs/markdown-remark": "^7.3.10",
+    "@astrojs/sitemap": "^3.7.6",
     "@fontsource-variable/geist": "^5.3.0",
     "@fontsource-variable/geist-mono": "^5.3.0",
     "@iconify-json/lucide": "^1.2.155",
     "@tailwindcss/vite": "^4.3.5",
-    "astro": "^7.4.12",
+    "astro": "^7.4.13",
     "github-slugger": "^2.0.0",
     "tailwindcss": "^4.3.5"
   },
